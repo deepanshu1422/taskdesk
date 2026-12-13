@@ -309,8 +309,10 @@ fi
 # and for a deploy an agent runs after a merge alike; Update now in the app (NOW) or RESTART_NOW=1 (a hotfix the person
 # asked for) skips it. A change without server code (web only) never waits: it restarts nothing.
 RESTARTS=0
+SHARED="$(node "$ROOT/scripts/service-files.mjs" "$ROOT")"
+# shellcheck disable=SC2086  # a list of repository paths
 if git_root cat-file -e "$NEW^{commit}" 2>/dev/null \
-  && ! git_root diff --quiet HEAD "$NEW" -- server native deploy/taskdesk.service package.json pnpm-lock.yaml; then
+  && ! git_root diff --quiet HEAD "$NEW" -- server native deploy/taskdesk.service package.json pnpm-lock.yaml $SHARED; then
   RESTARTS=1
 fi
 if [ "$RESTARTS" = 1 ] && [ "$NOW" = 0 ] && [ "${RESTART_NOW:-0}" != 1 ]; then
