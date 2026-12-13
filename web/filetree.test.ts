@@ -60,6 +60,12 @@ test("chatPath: paths of the folder, with lines; not commands, URLs or words", (
   assert.equal(chatPath("a/b", cwd), null);
 });
 
+test("chatPath: a dotted name in code is not a file unless its ending is a file's", () => {
+  const cwd = "/home/u/proj";
+  for (const s of ["task.id", "process.env", "console.log", "Math.max", "array.map", "Date.now", "example.com", "github.com"]) assert.equal(chatPath(s, cwd), null, s);
+  for (const s of ["App.tsx", "package.json", "README.md", "Cargo.lock", "main.go", ".env"]) assert.deepEqual(chatPath(s, cwd), { path: s }, s);
+});
+
 test("shortUrl: folder files, preview files and web pages", async () => {
   const { shortUrl } = await import("./filetree.ts");
   assert.equal(shortUrl("/home/u/p/docs/a.md", "/home/u/p"), "docs/a.md");

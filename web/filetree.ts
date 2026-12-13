@@ -69,6 +69,10 @@ export function readOpen(raw: unknown): OpenFiles {
   return { open, active };
 }
 
+// The endings a bare name ("App.tsx") needs to be taken for a file: agents also write `task.id`, `process.env`,
+// `console.log` or `example.com` as code, and a click on those copies them.
+const FILE_END = /\.(tsx?|[cm]?[jt]s|jsx|jsonc?|mdx?|txt|csv|tsv|ya?ml|toml|ini|cfg|conf|lock|xml|html?|s?css|less|svg|png|jpe?g|gif|webp|ico|pdf|mp[34]|mov|wav|zip|gz|py|rb|go|rs|java|kts?|swift|c|h|cpp|hpp|cc|cs|php|dart|lua|vue|svelte|sql|sh|bash|zsh|ps1|plist|gradle|proto|graphql|prisma|tf)$/i;
+
 /**
  * Inline code in the chat that names a file of the task's folder: "web/App.tsx", "web/App.tsx:120", "./a.md:3:7" or an
  * absolute path inside `cwd`. Returns the path relative to the folder and the line, or null (a command, a URL, a word,
@@ -92,7 +96,8 @@ export function chatPath(text: string, cwd: string): { path: string; line?: numb
   // A file name with an extension ("App.tsx", "README.md"), or a known name without one; a bare word stays code.
   const last = parts[parts.length - 1];
   const named = /^[^.].*\.[A-Za-z0-9]{1,10}$/.test(last) || /^\.[A-Za-z0-9][\w.-]*$/.test(last) || /^(Makefile|Dockerfile|LICENSE|README|Procfile|Gemfile)$/.test(last);
-  if (!named || (parts.length === 1 && !line && !/\.[a-z]{1,5}$/i.test(last))) return null;
+  const ending = last.startsWith(".") ? /\.[a-z]{1,5}$/i : FILE_END;
+  if (!named || (parts.length === 1 && !line && !ending.test(last))) return null;
   // "1.5" or "v2.0" alone is a number, not a file.
   if (parts.length === 1 && /^v?\d+(\.\d+)+$/.test(last)) return null;
   return line ? { path: p, line } : { path: p };
