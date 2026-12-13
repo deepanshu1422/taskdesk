@@ -344,3 +344,46 @@ test('hidden prompt: says how many characters arrived, never the value (#1827)',
   assert.equal(secrets.secretReceived(''), 'Nothing received.')
   assert.doesNotMatch(secrets.secretReceived('sk-abc'), /sk-abc/)
 })
+
+test('a second export-to leaves a sealed "Asks you" connector sealed, and writes no sign-in of this computer for it', async () => {
+  const { importBundle } = await import('../lib/export.mjs')
+  const { loadConnectors, saveConnectors } = await import('../lib/connectors.mjs')
+  const { LOGINS, loadLogins } = await import('../lib/gateway.mjs')
+  const home = process.env.TASKDESK_KIT_HOME
+  const remote = { source: 'directory', type: 'http', url: 'https://mcp.notion.com/mcp', login: 'login' }
+  const google = { source: 'recipe', recipe: 'google', type: 'stdio', command: 'uvx', args: ['workspace-mcp@1.0.0'], env: { WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google', USER_GOOGLE_EMAIL: 's@example.com' }, email: 's@example.com' }
+  const file = path.join(home, 'google', 's@example.com.json')
+  // The server after "Asks you": the connectors are marked sealed, their tokens are gone.
+  const sealed = { level: 'approval', sealed: { at: 1 } }
+  saveConnectors({ 'sealed-remote': { ...remote, ...sealed }, 'sealed-google': { ...google, ...sealed } })
+  fs.mkdirSync(path.dirname(LOGINS), { recursive: true })
+  fs.writeFileSync(LOGINS, JSON.stringify({ 'sealed-remote': { serverUrl: remote.url } }))
+  fs.rmSync(file, { force: true })
+  const bundle = {
+    person: 'alice', port: 4711, agents: false,
+    connectors: { 'sealed-remote': remote, 'sealed-google': google },
+    logins: { 'sealed-remote': { serverUrl: remote.url, accessToken: 'old', refreshToken: 'old-r' } },
+    google: { 's@example.com.json': '{"refresh_token":"old"}' },
+  }
+
+  const lines = importBundle(bundle, { plugins: false })
+  for (const n of ['sealed-remote', 'sealed-google']) {
+    assert.deepEqual(loadConnectors()[n].sealed, { at: 1 }, `${n} stays marked sealed`)
+    assert.equal(loadConnectors()[n].level, 'approval')
+  }
+  assert.equal(loadLogins()['sealed-remote'].accessToken, undefined, 'no clear login next to the sealed one')
+  assert.equal(fs.existsSync(file), false, 'no clear Google token file')
+  assert.match(lines.join('\n'), /sealed-remote \(kept the server's\)/)
+  assert.match(lines.join('\n'), /s@example\.com \(kept the server's\)/)
+
+  // --force: this computer's sign-ins are written; still marked, so Taskdesk seals them again.
+  importBundle({ ...bundle, force: true }, { plugins: false })
+  assert.equal(loadLogins()['sealed-remote'].accessToken, 'old')
+  assert.equal(fs.existsSync(file), true)
+  assert.deepEqual(loadConnectors()['sealed-remote'].sealed, { at: 1 })
+
+  // A connector that is now something else (another URL) needs its own sign-in: the old seal does not fit it.
+  saveConnectors({ 'sealed-remote': { ...remote, ...sealed } })
+  importBundle({ ...bundle, connectors: { 'sealed-remote': { ...remote, url: 'https://mcp.example.com/mcp' } }, google: {} }, { plugins: false })
+  assert.equal(loadConnectors()['sealed-remote'].sealed, undefined)
+})
