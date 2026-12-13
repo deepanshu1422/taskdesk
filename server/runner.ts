@@ -5521,8 +5521,7 @@ async function reattach(t: Task, snap: RelaySnap, queued: string[], asked: boole
     }
   });
   if (fellBack) {
-    // The relay never delivered this turn. The restart prompt starts a separate turn.
-    runJobs.delete(t.id);
+    // The relay never delivered this turn. The restart prompt starts a separate turn, still the job's run if this one was.
     updateTask(t.id, { busy: false });
     resumeAfterRestart(getTask(t.id) ?? t, queued, asked);
   }
