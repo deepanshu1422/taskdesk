@@ -108,6 +108,7 @@ import { WhatsAppPage, waStateText } from "./WhatsApp.tsx";
 import { MessengerPage } from "./Messenger.tsx";
 import { SetupRail, useSetupChecklist } from "./SetupChecklist.tsx";
 import { OPEN_PASSWORDS, OPEN_SECRET } from "./secretlink.tsx";
+import { newSecret } from "./secretlist.ts";
 import { GithubSettings } from "./GithubSettings.tsx";
 import { ImportComputer } from "./ImportComputer.tsx";
 import { vaultAction } from "./PasswordVaults.tsx";
@@ -4400,7 +4401,7 @@ export function App() {
         label: tr("New key"),
         group: "Taskdesk",
         hint: tr("An API key or token your agents use (Settings › Keys, N there)"),
-        run: () => (setSettings("secrets"), window.setTimeout(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" })), 150)),
+        run: () => (setSettings("secrets"), newSecret()),
       },
       {
         id: "memory",
