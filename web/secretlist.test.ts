@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { matches, partOf, sortSecrets } from "./secretlist.ts";
+import { matches, newSecret, partOf, sortSecrets, takeNewSecret } from "./secretlist.ts";
 
 const row = (name: string, more: Record<string, unknown> = {}) => ({ name, title: name, service: "taskdesk", usedBy: [] as { kind: "connector"; label: string; to: string }[], ...more });
 
@@ -26,4 +26,12 @@ test("the filter: name, title, service and what uses it", () => {
   assert.ok(matches(r, "restricted"));
   assert.ok(matches(r, "CONNECTOR"));
   assert.ok(!matches(r, "linear"));
+});
+
+test("⌘K New key waits for the Keys page to load, then opens the form once", (t) => {
+  (globalThis as { window?: EventTarget }).window = new EventTarget();
+  t.after(() => delete (globalThis as { window?: EventTarget }).window);
+  newSecret(); // nothing listens yet: the page's chunk is still loading
+  assert.equal(takeNewSecret(), true);
+  assert.equal(takeNewSecret(), false);
 });
