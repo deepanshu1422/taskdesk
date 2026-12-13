@@ -733,12 +733,14 @@ if systemd_up; then
     fi
   fi
   systemctl enable taskdesk >/dev/null 2>&1
-  # Restart only when what the service runs changed: server/, native/, its packages, the unit and drop-ins. A change
-  # to web/ only needs the new build above: the open web UI reloads itself and working tasks keep running (like
+  # Restart only when what the service runs changed: server/, the web/ and kit/ files it imports
+  # (scripts/service-files.mjs), native/, its packages, the unit and drop-ins. A change to the web UI only needs the new build above: the open web UI reloads itself and working tasks keep running (like
   # `pnpm watch` on a Mac). The stamp is written after a restart, so an install that failed before it restarts next time.
   # RESTART=1 restarts always, RESTART=0 never.
   STAMP="$ETC/running-server.sha256"
-  SERVER_HASH="$(cd "$APP" && { find server native deploy/taskdesk.service package.json pnpm-lock.yaml -type f -print0 2>/dev/null || true; \
+  SHARED="$(node "$APP/scripts/service-files.mjs" "$APP")"
+  # shellcheck disable=SC2086  # a list of repository paths
+  SERVER_HASH="$(cd "$APP" && { find server native deploy/taskdesk.service package.json pnpm-lock.yaml $SHARED -type f -print0 2>/dev/null || true; \
     find "$(dirname "$DROPIN")" -name '*.conf' -print0 2>/dev/null || true; } | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
   restart=0
   [ "$SERVER_HASH" != "$(cat "$STAMP" 2>/dev/null)" ] && restart=1

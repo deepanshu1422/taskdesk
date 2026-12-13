@@ -106,8 +106,11 @@ cat > "$PLIST" <<PL
 </dict></plist>
 PL
 # The service runs server/ directly: a restart is needed only when that code, the dependencies or this job changed.
-# A UI-only update keeps it (and the tasks on this Mac) running; the open window reloads itself from dist/.
-SERVICE_STAMP="$(cat "$PLIST" package.json pnpm-lock.yaml; find server electron/server.cjs -type f ! -name '*.test.ts' | LC_ALL=C sort | xargs cat)"
+# A UI-only update keeps it (and the tasks on this Mac) running; the open window reloads itself from dist/. The web/ and
+# kit/ files the service imports are its code too (scripts/service-files.mjs).
+SHARED="$("$NODE" scripts/service-files.mjs "$ROOT")"
+# shellcheck disable=SC2086  # a list of repository paths
+SERVICE_STAMP="$(cat "$PLIST" package.json pnpm-lock.yaml; find server electron/server.cjs $SHARED -type f ! -name '*.test.ts' | LC_ALL=C sort | xargs cat)"
 SERVICE_STAMP="$(printf '%s' "$SERVICE_STAMP" | shasum | cut -c1-40)"
 SERVICE_STAMP_FILE="$HOME/.taskdesk/service.build"
 if [ "${FORCE_SERVICE:-0}" != 1 ] && [ "$(cat "$SERVICE_STAMP_FILE" 2>/dev/null)" = "$SERVICE_STAMP" ] && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
