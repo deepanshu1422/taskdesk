@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT = fileURLToPath(new URL('./server/taskdesk-backup', import.meta.url));
 
-function runBackup({ secretsExists, customPaths }) {
+function runBackup({ secretsExists, customPaths, stateDirs = [] }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-backup-test-'));
   try {
     const bin = path.join(tmp, 'bin');
@@ -26,6 +26,8 @@ function runBackup({ secretsExists, customPaths }) {
     );
     const secretsDir = path.join(tmp, 'secrets');
     if (secretsExists) fs.mkdirSync(secretsDir, { mode: 0o700 });
+    const stateRoot = path.join(tmp, 'root');
+    for (const dir of stateDirs) fs.mkdirSync(path.join(stateRoot, dir), { recursive: true });
     const envFile = path.join(tmp, 'backup.env');
     fs.writeFileSync(
       envFile,
@@ -41,13 +43,14 @@ function runBackup({ secretsExists, customPaths }) {
         PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         TASKDESK_BACKUP_ENV: envFile,
         TASKDESK_SECRETS_DIR: secretsDir,
+        TASKDESK_STATE_ROOT: stateRoot,
         BACKUP_LAST_OK: lastOk,
       },
       encoding: 'utf8',
     });
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
     const backupLine = calls.find((l) => l.startsWith('backup ')) ?? '';
-    return { backupLine, secretsDir, lastOkExists: fs.existsSync(lastOk) };
+    return { backupLine, secretsDir, stateRoot, lastOkExists: fs.existsSync(lastOk) };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -70,6 +73,20 @@ test('taskdesk-backup: explicit BACKUP_PATHS overrides the default list verbatim
   const custom = runBackup({ secretsExists: true, customPaths: '/srv/custom-a /srv/custom-b' });
   assert.ok(custom.backupLine.endsWith('/srv/custom-a /srv/custom-b'), custom.backupLine);
   assert.ok(!custom.backupLine.includes(custom.secretsDir), custom.backupLine);
+});
+
+// Without Headscale's database and keys a restored server is a new network: every computer and phone has to join again.
+test('taskdesk-backup: default BACKUP_PATHS includes the state kept under /var/lib when present', () => {
+  const dirs = ['/var/lib/headscale', '/var/lib/taskdesk-mesh', '/var/lib/taskdesk-accounts'];
+  const all = runBackup({ secretsExists: false, stateDirs: dirs });
+  const paths = all.backupLine.split(' ');
+  for (const dir of dirs) assert.ok(paths.includes(all.stateRoot + dir), `expected ${dir} in: ${all.backupLine}`);
+
+  const none = runBackup({ secretsExists: false });
+  assert.ok(!none.backupLine.includes(none.stateRoot), `should omit missing state folders: ${none.backupLine}`);
+
+  const custom = runBackup({ secretsExists: false, stateDirs: dirs, customPaths: '/srv/custom-a' });
+  assert.ok(!custom.backupLine.includes(custom.stateRoot), custom.backupLine);
 });
 
 // `restic backup` ends with `code` and writes `stderr`; every other restic call works. What the run did.

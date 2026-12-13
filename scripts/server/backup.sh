@@ -17,14 +17,15 @@
 # What it backs up (BACKUP_PATHS): /srv/taskdesk/data (tasks, chats, uploads, the server browser's sign-ins, people),
 # /srv/taskdesk/secrets (when present: free vault decryption keys and server-managed tokens),
 # /etc/taskdesk (the env file with tokens and keys, the lists), /home (each person's ~/.claude, ~/.config/taskdesk
-# with connector logins and keys, ~/Source). Rebuildable things stay out (backup-excludes: node_modules, caches,
-# worktrees, browser caches, incognito boxes). The app itself (/srv/taskdesk/app) is not backed up: install-server.sh
+# with connector logins and keys, ~/Source), and where present the Taskdesk network (/var/lib/headscale: its devices,
+# keys and certificates; /var/lib/taskdesk-mesh: the server's node) and /var/lib/taskdesk-accounts. Rebuildable things
+# stay out (backup-excludes: node_modules, caches, worktrees, browser caches, incognito boxes). The app itself (/srv/taskdesk/app) is not backed up: install-server.sh
 # builds it again from git. The backup holds every secret of the server: keep the bucket key narrow (one bucket,
 # read+write, ideally limited to the server's address) and the password outside the server.
 #
 # Restore (SETUP.md "Backups and restore"): install-server.sh on the new server, the same backup.env and restic.pass,
 # then `sudo taskdesk-backup restore latest /` (or `--include` single folders; each person's files get the ids that
-# person has on the new server), then install-server.sh again.
+# person has on the new server), then install-server.sh again, and on the Taskdesk network scripts/server/mesh.sh.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -34,7 +35,7 @@ parse_dry "$@"
 set -- "${ARGS[@]+"${ARGS[@]}"}"
 BUCKET=0
 [ "${1:-}" = --bucket ] && { BUCKET=1; shift; }
-[ $# = 0 ] || { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# = 0 ] || { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 need_root
 ETC=/etc/taskdesk
 ENVF="$ETC/backup.env"
@@ -58,7 +59,7 @@ if [ ! -f "$ENVF" ]; then
 RESTIC_REPOSITORY=
 #
 # What and how long (defaults shown):
-# BACKUP_PATHS="/srv/taskdesk/data /srv/taskdesk/secrets /etc/taskdesk /home"
+# BACKUP_PATHS="/srv/taskdesk/data /srv/taskdesk/secrets /etc/taskdesk /home /var/lib/headscale /var/lib/taskdesk-mesh /var/lib/taskdesk-accounts"
 # BACKUP_KEEP="--keep-daily 7 --keep-weekly 4 --keep-monthly 6"
 # BACKUP_TIME=03:15
 # With an object lock / bucket lock rule of N days on the repository's data, snapshots, keys and config: a broken-into
