@@ -26,3 +26,27 @@ test('doctor-server.sh: a server Taskdesk still reaches over Tailscale is told t
   assert.match(part, /Taskdesk stops supporting Tailscale with the next release/);
   assert.ok(part.includes('grep -qE "unix:.*taskdesk|127\\.0\\.0\\.1:$PORT"'), 'it looks for serve forwarding to Taskdesk');
 });
+
+// The listen check, run with a stand-in for ss: every address below is one of Taskdesk's own node processes.
+function listenCheck(addresses, env = {}) {
+  const from = sh.indexOf('    WIDE="$(ss');
+  const to = sh.indexOf('\n  fi\n', from);
+  assert.ok(from > 0 && to > from, 'the listen check of doctor-server.sh');
+  const script = [
+    'set -uo pipefail',
+    `ss() { for a in ${addresses.join(' ')}; do echo "LISTEN 0 511 $a 0.0.0.0:* users:((\\"node\\",pid=1,fd=2))"; done; }`,
+    'envval() { eval "printf %s \\"\\${$1:-}\\""; }',
+    'ok() { echo ok; }',
+    'bad() { echo "bad $*"; }',
+    sh.slice(from, to),
+  ].join('\n');
+  return execFileSync('bash', ['-c', script], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' }).trim();
+}
+
+test('doctor-server.sh: the public sign-in address of the Taskdesk network is not reported as broken', () => {
+  const up = ['127.0.0.1:5270', '0.0.0.0:8444'];
+  assert.equal(listenCheck(up, { TASKDESK_SIGNIN_PORT: '8444' }), 'ok');
+  assert.match(listenCheck([...up, '0.0.0.0:5270'], { TASKDESK_SIGNIN_PORT: '8444' }), /^bad .*0\.0\.0\.0:5270$/);
+  assert.match(listenCheck(up, { TASKDESK_SIGNIN_PORT: 'off' }), /^bad .*0\.0\.0\.0:8444$/);
+  assert.match(listenCheck(up), /^bad .*0\.0\.0\.0:8444$/);
+});
