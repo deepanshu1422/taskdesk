@@ -11,6 +11,13 @@ export function openSecret(id?: string) {
   pending = !id ? null : id.includes("/") ? id : `taskdesk/${id}`;
   window.dispatchEvent(new CustomEvent(OPEN_SECRET, { detail: pending }));
 }
+/** ⌘K "New key": Settings › Keys with the new-key form. Like openSecret, the page takes it when it loads (on its
+ *  first opening that is after this call), so no timed key press. */
+export const NEW_SECRET = "+new";
+export function newSecret() {
+  pending = NEW_SECRET;
+  window.dispatchEvent(new CustomEvent(OPEN_SECRET, { detail: pending }));
+}
 /** Opens Settings › Passwords and keys (Your devices: where the phone app or this computer is set up). */
 export const OPEN_PASSWORDS = "td:open-passwords";
 export const openPasswords = () => window.dispatchEvent(new CustomEvent(OPEN_PASSWORDS));

@@ -13,8 +13,8 @@ import { Input } from "./components/ui/input.tsx";
 import { keyAway } from "./surface.tsx";
 import { inOverlay, isTyping } from "./typing.ts";
 import { ago } from "./md.tsx";
-import { OPEN_SECRET, takePendingSecret } from "./secretlink.tsx";
-import { matches, NEW_SECRET, partOf, sortSecrets, takeNewSecret, usedLabel } from "./secretlist.ts";
+import { NEW_SECRET, OPEN_SECRET, takePendingSecret } from "./secretlink.tsx";
+import { matches, partOf, sortSecrets, usedLabel } from "./secretlist.ts";
 import { useT } from "./i18n.ts";
 
 // i18n-ignore: translated at render
@@ -74,19 +74,12 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
     load();
     const take = () => {
       const id = takePendingSecret();
-      if (id) (setOpen(id), setCreating(false));
+      if (id === NEW_SECRET) (setCreating(true), setOpen(null));
+      else if (id) (setOpen(id), setCreating(false));
     };
     take();
     window.addEventListener(OPEN_SECRET, take);
-    const create = () => {
-      if (takeNewSecret()) (setCreating(true), setOpen(null));
-    };
-    create();
-    window.addEventListener(NEW_SECRET, create);
-    return () => {
-      window.removeEventListener(OPEN_SECRET, take);
-      window.removeEventListener(NEW_SECRET, create);
-    };
+    return () => window.removeEventListener(OPEN_SECRET, take);
   }, [load]);
   const rows = useMemo(() => sortSecrets((page?.secrets ?? []).filter((r) => matches(r, q))), [page, q]);
   const current = rows.find((r) => r.id === open) ?? page?.secrets.find((r) => r.id === open) ?? null;

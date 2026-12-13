@@ -2,21 +2,6 @@
 import type { SecretRow, SecretUse } from "./api.ts";
 import { CATALOG } from "./connectorCatalog.ts";
 
-/** ⌘K "New key": opens Settings › Keys with the form. The page loads on its first opening, maybe only after this call,
- *  so the wish waits here until it does. */
-export const NEW_SECRET = "td:new-secret";
-let newWanted = false;
-export function newSecret() {
-  newWanted = true;
-  window.dispatchEvent(new Event(NEW_SECRET));
-}
-/** Whether "New key" is waiting, once (Secrets page). */
-export function takeNewSecret(): boolean {
-  const wanted = newWanted;
-  newWanted = false;
-  return wanted;
-}
-
 /** Which part of the list a secret is in. */
 export function partOf(r: Pick<SecretRow, "missing" | "check" | "serverCannot" | "conflict" | "usedBy">): "needs" | "used" | "agents" {
   if (r.missing || r.check?.ok === false || r.serverCannot || r.conflict) return "needs";
