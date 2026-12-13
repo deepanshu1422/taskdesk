@@ -117,9 +117,13 @@ if [ -n "$B" ]; then
     (cd "$srv/download" && sha256sum "$IMG" > SHA256SUMS)
     port=$((20000 + RANDOM % 20000))
     base="http://127.0.0.1:$port"
+    # Both shapes, as on GitHub while apps from before are bridged (until LEGACY_UNTIL, electron/updater.cjs): the
+    # rolling release desktop-edge that a new app reads, and a release desktop-v<B> of its own that an app from before
+    # (A from before the change, e.g. in the desktop smoke) reads.
+    assets='[{"name":"'"$IMG"'","browser_download_url":"'"$base/download/$IMG"'"},{"name":"SHA256SUMS","browser_download_url":"'"$base/download/SHA256SUMS"'"}]'
     cat > "$srv/releases.json" <<JSON
-[{"tag_name":"desktop-edge","draft":false,"prerelease":true,"body":"<!-- desktop: desktop-v$VB -->","html_url":"$base/page",
-  "assets":[{"name":"$IMG","browser_download_url":"$base/download/$IMG"},{"name":"SHA256SUMS","browser_download_url":"$base/download/SHA256SUMS"}]}]
+[{"tag_name":"desktop-edge","draft":false,"prerelease":true,"body":"<!-- desktop: desktop-v$VB -->","html_url":"$base/page","assets":$assets},
+ {"tag_name":"desktop-v$VB","draft":false,"prerelease":false,"body":"<!-- bridge -->","html_url":"$base/page","assets":$assets}]
 JSON
     (cd "$srv" && exec python3 -m http.server "$port" --bind 127.0.0.1) >/dev/null 2>&1 &
     SERVER_PID=$!
