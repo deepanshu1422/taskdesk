@@ -1,4 +1,4 @@
-import { ariaKeys, keyText, modKey } from "./keys.ts";
+import { ariaKeys, keyText, isPanelKey, modKey } from "./keys.ts";
 import { keyAway } from "./surface.tsx";
 import { DesignGallery } from "./DesignGallery.tsx";
 import { StarPrompt, StarTick } from "./StarPrompt.tsx";
@@ -5268,7 +5268,7 @@ export function App() {
         toggleSidePanel();
         return;
       }
-      if (modKey(e) && e.key === "\\") {
+      if (isPanelKey(e)) {
         e.preventDefault();
         togglePanel();
         return;
