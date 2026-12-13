@@ -6,9 +6,8 @@
 
 import type { Task } from './store.ts';
 import { HEAVY } from '../web/tasksync.ts';
-import { matchesSearch as matches } from '../web/tasksearch.ts';
 
-export { HEAVY, matches };
+export { HEAVY };
 
 /** How much of an archived task's prompt and brief the list keeps (search and the row's preview). */
 export const ARCHIVED_TEXT = 600;
@@ -54,6 +53,15 @@ export const PAGE = 50;
 export const MAX_PAGE = 200;
 
 export type ArchivePage<T> = { tasks: T[]; /** The cursor of the next page, null at the end. */ next: string | null };
+
+/** The words of a search, lower case. */
+const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Every word somewhere in the task's title, prompt, brief, folder or id. */
+export function matches(t: Pick<Task, 'id' | 'title' | 'prompt' | 'cwd'> & { brief?: string }, q: string): boolean {
+  const hay = `${t.title ?? ''} ${t.prompt ?? ''} ${t.brief ?? ''} ${t.cwd ?? ''} ${t.id}`.toLowerCase();
+  return words(q).every((w) => hay.includes(w));
+}
 
 /**
  * One page of the archive, newest first. `before`: the cursor of the page before (`<time>_<id>`, from `next`);

@@ -22,7 +22,7 @@ import { chatLoadError, openChatToLoad, reloadOnReconnect } from "./chatload.ts"
 import { reportError } from "./errors.ts";
 import { OPEN_FIND } from "./find.ts";
 import { hasPr, prQuery } from "./prs.ts";
-import { askArchive, showsInSearch, type ArchiveFound } from "./tasksearch.ts";
+import { askArchive, foundInArchive, type ArchiveFound } from "./tasksearch.ts";
 import {
   AccountSwitch,
   TaskModel,
@@ -2441,7 +2441,11 @@ export function App() {
     const q = query.trim().toLowerCase();
     const pr = prQuery(q); // "#123", "repo#123", a PR link (web/prs.ts)
     const match = (t: Task) =>
-      showsInSearch(t, query, archiveFound) ||
+      !q ||
+      foundInArchive(t, query, archiveFound) ||
+      t.title.toLowerCase().includes(q) ||
+      t.cwd.toLowerCase().includes(q) ||
+      t.prompt.toLowerCase().includes(q) ||
       (!!pr && hasPr(t.prs, pr));
     // Newest in its list on top; a task keeps its place while it stays in a list (viewAt, server store.ts).
     const sort = (a: Task, b: Task) => (b.viewAt ?? b.updatedAt) - (a.viewAt ?? a.updatedAt);
