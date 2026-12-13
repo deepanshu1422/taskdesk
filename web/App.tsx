@@ -67,12 +67,12 @@ import { archiveKey, botAway, needsYou, needsYouShown, quietAway, viewOf, type V
 import { LinkPicker, taskLinks } from "./LinkPicker.tsx";
 import { TerminalPane } from "./TerminalLazy.tsx";
 import type { TermSpec } from "./Terminal.tsx";
-import { ChangesView, FilesView, openInFiles } from "./SidePane.tsx";
+import { ChangesView, FilesView, dropFiles, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
 import { PreviewList } from "./PreviewList.tsx";
 import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from "./filetree.ts";
 import { baseName } from "./sidepane.ts";
 import { RightPanel, useChangeCounts, type LauncherItem, type PanelTab } from "./RightPanel.tsx";
-import { CLOSED, activeTab, closeTab, keepOnly, filePath, hidePanel, isNarrow, openTab, panelMode, readAll, restore, setOne, showPanel, toggleTab, visibleTabs, writeAll, type PanelTabs, type TabId, type Tool } from "./paneltabs.ts";
+import { CLOSED, activeTab, closeTab, keepOnly, filePath, hidePanel, instKey, instOf, instanceFor, instId, isNarrow, nextInstance, openTab, panelMode, readAll, restore, setOne, showPanel, splitKey, toggleTab, toolOf, visibleTabs, writeAll, type PanelTabs, type TabId, type Tool } from "./paneltabs.ts";
 import { providerCan, refreshModels, useModels } from "./Models.tsx";
 import { triggerDetail } from "./modeloptions.ts";
 import { OPEN_MODEL_EFFORT, OPEN_MODEL_PICKER, optionsOf } from "./ModelPicker.tsx";
@@ -1050,6 +1050,15 @@ export function App() {
     const p = previewsRef.current[taskId];
     return restore({ preview: !!p && !p.closed });
   }, []);
+  // The tab strip names a Files tab by its file (`tabOf`): redraw when a Files tab opens another one.
+  useOpenFiles("");
+  const panelAllRef = useRef(panelTabs);
+  panelAllRef.current = panelTabs;
+  // The tab of each tool shown last per task (set where the tab on screen is known): the agent's open_artifact and
+  // a path in the chat go there while it is open (paneltabs.ts `instanceFor`).
+  const lastInst = useRef<Record<string, Partial<Record<Tool, TabId>>>>({});
+  /** The tab of `tool` a key, the agent or a link acts on in a task (one tool can be open in several tabs). */
+  const instanceOf = useCallback((taskId: string, tool: Tool): TabId => instanceFor(panelAllRef.current.get(taskId) ?? panelDefault(taskId), tool, lastInst.current[taskId]?.[tool]), [panelDefault]);
   const changePanel = useCallback((taskId: string, fn: (s: PanelTabs) => PanelTabs) => {
     setPanelTabs((all) => {
       const was = all.get(taskId) ?? panelDefault(taskId);
@@ -1059,26 +1068,32 @@ export function App() {
   }, [panelDefault]);
   // The task open now (the right panel's tools act on it). Set further down, where the open task is known.
   const openTaskRef = useRef<string | null>(null);
-  // The Preview tab's list of pages and dev servers (PreviewList.tsx), per task: on while it shows instead of the page.
+  // The Preview tab's list of pages and dev servers (PreviewList.tsx), per Preview tab (`instKey`: the task's id for
+  // its first one, `<task>~n` for the n-th): on while it shows instead of the page.
   const [previewLists, setPreviewLists] = useState<Record<string, boolean>>({});
-  const setPreviewList = useCallback((taskId: string, on: boolean) => setPreviewLists((m) => (!!m[taskId] === on ? m : { ...m, [taskId]: on })), []);
-  const setPreviewFor = useCallback((taskId: string, link: Link | null) => {
-    if (link) setPreviewList(taskId, false);
-    const dead = !link && deadPreviews.current.has(taskId);
-    deadPreviews.current.delete(taskId);
+  const setPreviewList = useCallback((key: string, on: boolean) => setPreviewLists((m) => (!!m[key] === on ? m : { ...m, [key]: on })), []);
+  /** A task's preview opens a page or closes. `tab`: which Preview tab (a task can have several, each with its own
+   *  page); none: the one on screen, else the one shown last, else the first (the agent's open_artifact, a link). */
+  const setPreviewFor = useCallback((taskId: string, link: Link | null, tab?: TabId) => {
+    const at = tab ?? instanceOf(taskId, "preview");
+    const key = instKey(taskId, at);
+    if (link) setPreviewList(key, false);
+    const dead = !link && deadPreviews.current.has(key);
+    deadPreviews.current.delete(key);
     setPreviews((p) => {
       const n = { ...p };
-      if (link) n[taskId] = { label: link.label, url: link.url };
-      else if (dead) delete n[taskId];
-      else if (n[taskId]) n[taskId] = { ...n[taskId], closed: true };
+      if (link) n[key] = { label: link.label, url: link.url };
+      // Only the task's first Preview tab keeps a closed page for V; another tab's page goes with its tab.
+      else if (dead || instOf(at) > 1) delete n[key];
+      else if (n[key]) n[key] = { ...n[key], closed: true };
       return n;
     });
     // The preview is a tab: a new page opens or focuses it (also the agent's open_artifact), closing it closes the tab.
     const here = taskId === openTaskRef.current;
-    changePanel(taskId, (s) => (link ? openTab(s, "preview") : here ? keepOnly(closeTab(s, "preview"), toolThereRef.current) : closeTab(s, "preview")));
+    changePanel(taskId, (s) => (link ? openTab(s, at) : here ? keepOnly(closeTab(s, at), toolThereRef.current) : closeTab(s, at)));
     // The To-dos beside the task share the column: the one opened last shows.
     if (link && taskId === openTaskRef.current) setSide(false);
-  }, [changePanel, setPreviewList]);
+  }, [changePanel, setPreviewList, instanceOf]);
   const [query, setQuery] = useState("");
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -3086,37 +3101,43 @@ export function App() {
   // A deleted (or archived) task's shell ends with it.
   useEffect(() => {
     if (!tasksAll.length) return; // not loaded (yet, or again)
-    const gone = Object.keys(shellsRef.current).filter((id) => !tasksAll.some((t) => t.id === id));
+    const gone = Object.keys(shellsRef.current).filter((key) => !tasksAll.some((t) => t.id === splitKey(key).taskId));
     if (gone.length) setShells((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.includes(id))));
   }, [tasksAll]);
-  const closeShell = useCallback((taskId: string) => {
+  // Shells are kept per Terminal tab (`instKey`): a task can have several, each its own shell.
+  const closeShell = useCallback((taskId: string, tab: TabId = "terminal") => {
+    const key = instKey(taskId, tab);
     setShells((all) => {
       const next = { ...all };
-      delete next[taskId];
+      delete next[key];
       return next;
     });
     const here = taskId === openTaskRef.current;
-    changePanel(taskId, (s) => (here ? keepOnly(closeTab(s, "terminal"), toolThereRef.current) : closeTab(s, "terminal")));
+    changePanel(taskId, (s) => (here ? keepOnly(closeTab(s, tab), toolThereRef.current) : closeTab(s, tab)));
   }, [changePanel]);
-  const openShell = useCallback(() => {
+  /** T: the task's shell (the Terminal tab on screen or shown last; open already, it gets the focus). `tab`: a given
+   *  Terminal tab, e.g. a new one from "+". */
+  const openShell = useCallback((tab?: TabId) => {
     if (!task || denied(task, "terminal")) return;
     // An incognito task has no folder on the server.
     if (task.incognito) return flash(tr("An incognito task has no terminal: it runs in its own box."));
     const id = task.id;
+    const at = tab ?? instanceOf(id, "terminal");
+    const key = instKey(id, at);
     setSide(false);
-    changePanel(id, (s) => openTab(s, "terminal"));
-    if (shellsRef.current[id]) return;
+    changePanel(id, (s) => openTab(s, at));
+    if (shellsRef.current[key]) return;
     const label = tr("Terminal · {folder}", { folder: folderName(task.cwd) });
     const token = `starting-${Date.now()}-${Math.random()}`;
-    setShells((all) => ({ ...all, [id]: { id: "", label, token } }));
+    setShells((all) => ({ ...all, [key]: { id: "", label, token } }));
     api.terminal(id).then(
-      ({ terminalId }) => setShells((all) => (all[id]?.token === token ? { ...all, [id]: { id: terminalId, label } } : all)),
+      ({ terminalId }) => setShells((all) => (all[key]?.token === token ? { ...all, [key]: { id: terminalId, label } } : all)),
       (e: Error) => {
-        if (shellsRef.current[id]?.token === token) closeShell(id);
+        if (shellsRef.current[key]?.token === token) closeShell(id, at);
         flash(e.message);
       },
     );
-  }, [task, denied, changePanel, closeShell, flash]);
+  }, [task, denied, changePanel, closeShell, flash, instanceOf]);
   // Undo (Z): one history for the whole app (undo.ts). An archive / reminder change keeps the task's state from before
   // it; Z puts that back and opens the task where it then is.
   // `what` is one key with {title} (the task's quoted title goes in), e.g. "Archived {title}".
@@ -3483,9 +3504,6 @@ export function App() {
     window.addEventListener("taskdesk:artifact", on);
     return () => window.removeEventListener("taskdesk:artifact", on);
   }, [task, setPreviewFor]);
-  const kept = task ? previews[task.id] : undefined;
-  const preview = kept && !kept.closed ? kept : undefined;
-  const closedPreview = kept?.closed ? kept : undefined;
   // Docked mode (wide screen with a mouse): the browser is a tab of the right panel on every task and on New task,
   // also where the task has no tab of its own (then it shows the active tab). Full screen (phone, Expand) handles the keys itself.
   const browserDockMode = !!browserOpen && server && browserDock && dockable;
@@ -3515,11 +3533,15 @@ export function App() {
   const wideDetails = useMedia("(min-width: 981px)");
   const toolThere = (id: TabId): boolean => {
     if (!task) return id === "browser" && browserDockMode;
-    if (id === "preview") return !!preview || !!previewLists[task.id];
-    if (id === "browser") return browserDockMode;
-    if (id === "terminal") return !!shells[task.id];
-    if (id === "details") return false; // Details is its own column (the header's Details button), never a tab
-    if (id === "jobs") return false; // Background jobs left the side panel (their subagents show in Details)
+    const tool = toolOf(id);
+    if (tool === "preview") {
+      const key = instKey(task.id, id);
+      return (!!previews[key] && !previews[key].closed) || !!previewLists[key];
+    }
+    if (tool === "browser") return id === "browser" && browserDockMode; // one browser: never a second tab
+    if (tool === "terminal") return !!shells[instKey(task.id, id)];
+    if (tool === "details") return false; // Details is its own column (the header's Details button), never a tab
+    if (tool === "jobs") return false; // Background jobs left the side panel (their subagents show in Details)
     return !task.incognito; // changes, files and opened files
   };
   const toolThereRef = useRef(toolThere);
@@ -3530,7 +3552,15 @@ export function App() {
   const todosShown = !!side && !phone && !creating && !setupTaskOpen && !taskThread;
   const panelOpen = (!!task || creating) && !taskThread && !besideSettings && !todosShown ? panelMode(panelState, panelVisible) : null;
   const panelActive = panelOpen === "tabs" ? activeTab(panelState, panelVisible) : null;
-  const showPreview = panelActive === "preview";
+  const showPreview = !!panelActive && toolOf(panelActive) === "preview";
+  // Remember the tool tab on screen (`instanceOf`: the agent's next page or a chat path goes to it).
+  if (task && !creating && panelActive) (lastInst.current[task.id] ??= {})[toolOf(panelActive)] = panelActive;
+  // The open task's preview: the Preview tab on screen, else the one shown last, else the first.
+  const previewTab: TabId = showPreview && panelActive ? panelActive : instanceFor(panelState, "preview", task ? lastInst.current[task.id]?.preview : null);
+  const previewKey = task ? instKey(task.id, previewTab) : "";
+  const kept = task ? previews[previewKey] : undefined;
+  const preview = kept && !kept.closed ? kept : undefined;
+  const closedPreview = kept?.closed ? kept : undefined;
   const browserDocked = browserDockMode && panelActive === "browser";
   // Details is a column of its own, shown while the tabbed side panel is closed (either one, never both): opening the
   // side panel hides it, closing the side panel brings it back while Details is on (`panel`, ⌘\\).
@@ -3605,20 +3635,44 @@ export function App() {
       const hit = chatPath((e as CustomEvent<OpenFileDetail>).detail.text, tk.cwd);
       if (!hit) return;
       e.preventDefault();
-      openInFiles(tk.id, hit.path, hit.line);
-      openTool("files");
+      const tab = instanceOf(tk.id, "files");
+      openInFiles(instKey(tk.id, tab), hit.path, hit.line);
+      openTool(tab);
     };
     window.addEventListener(OPEN_FILE_EVENT, on);
     return () => window.removeEventListener(OPEN_FILE_EVENT, on);
-  }, [openTool]);
-  /** A tool's key: closes its tab when it shows, else opens it or gives it the focus. */
-  const toggleTool = useCallback((id: TabId) => {
+  }, [openTool, instanceOf]);
+  /** A tool's key: closes its tab when it shows, else opens it or gives it the focus (of a tool open in several tabs:
+   *  the one on screen, else the one shown last, else the first). */
+  const toggleTool = useCallback((tool: Tool) => {
     const t = openTaskRef.current;
     if (!t) return;
     const shown = panelActiveRef.current;
+    const id = instanceOf(t, tool);
     if (shown !== id) setSide(false);
     changePanel(t, (s) => toggleTab(s, id, shown));
-  }, [changePanel]);
+  }, [changePanel, instanceOf]);
+  /** "+" (the launcher): a new tab of the tool, also when one is open already; each tab keeps its own state. */
+  const openNewTool = useCallback((tool: Tool) => {
+    const t = openTaskRef.current;
+    if (!t) return null;
+    const id = nextInstance(panelAllRef.current.get(t) ?? panelDefault(t), tool);
+    const key = instKey(t, id);
+    // A number used before starts empty (its state went with its tab; this clears anything left over).
+    if (instOf(id) > 1) {
+      if (tool === "files") dropFiles(key);
+      if (tool === "preview") setPreviews((p) => (p[key] ? Object.fromEntries(Object.entries(p).filter(([k]) => k !== key)) : p));
+    }
+    // A new Preview tab shows the task's pages and dev servers, to pick one.
+    if (tool === "preview") setPreviewList(key, true);
+    if (tool === "terminal") {
+      openShell(id);
+      return id;
+    }
+    setSide(false);
+    changePanel(t, (s) => openTab(s, id));
+    return id;
+  }, [changePanel, panelDefault, setPreviewList, openShell]);
   // D / F: the Changes or Files tab (opens it, or closes it when it shows).
   const toggleSidePane = useCallback((kind: "changes" | "files") => {
     if (!task || task.incognito) return;
@@ -3655,12 +3709,12 @@ export function App() {
   // V: the Preview tab. Shows the page again when it is open behind another tab; a closed page opens again.
   const togglePreview = useCallback(() => {
     if (!task) return;
-    if (showPreview) return setPreviewFor(task.id, null);
-    if (preview) return openTool("preview");
+    if (showPreview) return setPreviewFor(task.id, null, previewTab);
+    if (preview) return openTool(previewTab);
     // No page open: the list of the task's pages and dev servers, to open or start one.
-    setPreviewList(task.id, true);
-    openTool("preview");
-  }, [showPreview, preview, task, setPreviewFor, openTool, setPreviewList]);
+    setPreviewList(previewKey, true);
+    openTool(previewTab);
+  }, [showPreview, preview, task, setPreviewFor, openTool, setPreviewList, previewTab, previewKey]);
   /** A tab's ×, or − for the tab on screen. The preview keeps its page for V, the terminal's session ends, and the
    *  browser closes on every task (it is one browser), as ⇧B does. */
   const closeToolTab = useCallback((id: TabId) => {
@@ -3671,12 +3725,15 @@ export function App() {
       return;
     }
     if (!t) return;
-    if (id === "preview") {
-      setPreviewList(t, false);
-      setPreviewFor(t, null);
-    } else if (id === "terminal") closeShell(t);
+    const tool = toolOf(id);
+    if (tool === "preview") {
+      setPreviewList(instKey(t, id), false);
+      setPreviewFor(t, null, id);
+    } else if (tool === "terminal") closeShell(t, id);
     else {
-      if (id === "details") setPanel(false);
+      if (tool === "details") setPanel(false);
+      // Another Files tab's open files go with it (the first one keeps them for the next time, as before).
+      if (tool === "files" && instOf(id) > 1) dropFiles(instKey(t, id));
       changePanel(t, (s) => keepOnly(closeTab(s, id), toolThereRef.current));
     }
   }, [changePanel, setPreviewFor, closeShell, setPreviewList]);
@@ -5335,7 +5392,7 @@ export function App() {
       if (e.key === "`" && e.ctrlKey && devOn) {
         e.preventDefault();
         if (term) setTerm(null);
-        else if (panelActiveRef.current === "terminal" && openTaskRef.current) closeShell(openTaskRef.current);
+        else if (panelActiveRef.current && toolOf(panelActiveRef.current) === "terminal" && openTaskRef.current) closeShell(openTaskRef.current, panelActiveRef.current);
         else void openShell();
         return;
       }
@@ -6416,7 +6473,7 @@ export function App() {
         void (card && todos ? patchNow(task.id, card.id, { todos }, call) : call()).catch((e: Error) => flash(e.message));
       }
       }
-      onShell={openShell}
+      onShell={() => openShell()}
       onExport={() => void exportMarkdown(task)}
       onTogglePanel={togglePanel}
       sidePanelOpen={!!panelOpen}
@@ -6580,8 +6637,18 @@ export function App() {
   const tabOf = (id: TabId): PanelTab => {
     const path = filePath(id);
     if (path !== null) return { id, label: baseName(path), icon: <I.code />, title: path };
-    const tool = TOOL_LOOK[id as Tool];
-    return { id, label: tr(tool.label), icon: tool.icon, title: id === "preview" && preview?.label ? preview.label : undefined };
+    const tool = toolOf(id);
+    const look = TOOL_LOOK[tool];
+    const n = instOf(id);
+    const key = task ? instKey(task.id, id) : "";
+    // Its own name: the page a Preview tab shows, the file a Files tab shows.
+    const page = tool === "preview" && previews[key] && !previews[key].closed && !previewLists[key] ? previews[key].label : "";
+    const file = tool === "files" && key ? openFilesOf(key).active : null;
+    const own = page || (file ? baseName(file) : "");
+    // A tool open in several tabs: each is named by what it shows, else numbered ("Preview 2"); one alone keeps the tool's name.
+    const several = panelVisible.filter((x) => !x.startsWith("file:") && toolOf(x) === tool).length > 1;
+    const label = several ? own || (n > 1 ? tr("{tool} {n}", { tool: tr(look.label), n: String(n) }) : tr(look.label)) : tr(look.label);
+    return { id, label, icon: look.icon, title: page || file || (n > 1 ? label : undefined) };
   };
   const counts = changeCounts && changeCounts.files ? (
     <>
@@ -6591,11 +6658,11 @@ export function App() {
   const launcherItems: LauncherItem[] = !task || creating
     ? []
     : ([
-        { id: "preview", keys: "V", run: () => (preview ? openTool("preview") : togglePreview()) },
+        { id: "preview", keys: "V", run: () => openNewTool("preview") },
         ...(server && has("browser", caps) ? [{ id: "browser" as const, keys: "⇧B", run: () => (browserDockMode ? openTool("browser") : setBrowserOpen({ url: isMine(task) ? openBrowserAsk(task, events) : undefined })) }] : []),
-        ...(devOn && !task.incognito ? [{ id: "changes" as const, keys: "D", extra: counts, run: () => !denied(task, "terminal") && openTool("changes") }] : []),
-        ...(!task.incognito ? [{ id: "files" as const, keys: "F", run: () => !denied(task, "terminal") && openTool("files") }] : []),
-        ...(devOn && !task.incognito ? [{ id: "terminal" as const, keys: "T", run: () => void openShell() }] : []),
+        ...(devOn && !task.incognito ? [{ id: "changes" as const, keys: "D", extra: counts, run: () => !denied(task, "terminal") && openNewTool("changes") }] : []),
+        ...(!task.incognito ? [{ id: "files" as const, keys: "F", run: () => !denied(task, "terminal") && openNewTool("files") }] : []),
+        ...(devOn && !task.incognito ? [{ id: "terminal" as const, keys: "T", run: () => void openNewTool("terminal") }] : []),
       ] as Omit<LauncherItem, "label" | "icon">[]).map((it) => ({ ...it, label: tr(TOOL_LOOK[it.id].label), icon: TOOL_LOOK[it.id].icon }));
   const searchCtx = { server, mp, electron: inElectron };
   // ⌘K finds settings rows too (web/settingssearch.ts): typed only, below the commands.
@@ -7351,7 +7418,7 @@ export function App() {
         active={panelHere ? panelActive : null}
         narrow={panelNarrow}
         items={launcherItems}
-        launcher={launcher && panelHere === "tabs"}
+        launcher={launcher && !!panelHere}
         setLauncher={setLauncher}
         onPick={openTool}
         onClose={closeToolTab}
@@ -7359,28 +7426,33 @@ export function App() {
         full={panelFullHere}
         onFull={() => setPanelFull((f) => !f)}
       >
-        {Object.entries(previews).filter(([, link]) => !link.closed).map(([id, link]) => (
-          <ArtifactPane
-            key={id}
-            taskId={id}
-            hidden={!(panelHere && showPreview && task?.id === id && !previewLists[id])}
-            preview={link}
-            onList={() => setPreviewList(id, true)}
-            onClose={() => setPreviewFor(id, null)}
-            onFail={(failed) => {
-              if (failed) deadPreviews.current.add(id);
-              else deadPreviews.current.delete(id);
-            }}
-          />
-        ))}
-        {panelHere && task && !creating && showPreview && previewLists[task.id] && (
+        {/* One page per Preview tab (`instKey`: a task can have several), each kept mounted while another shows. */}
+        {Object.entries(previews).filter(([, link]) => !link.closed).map(([key, link]) => {
+          const { taskId: id, n } = splitKey(key);
+          const tab = instId("preview", n);
+          return (
+            <ArtifactPane
+              key={key}
+              taskId={id}
+              hidden={!(panelHere && panelActive === tab && task?.id === id && !previewLists[key])}
+              preview={link}
+              onList={() => setPreviewList(key, true)}
+              onClose={() => setPreviewFor(id, null, tab)}
+              onFail={(failed) => {
+                if (failed) deadPreviews.current.add(key);
+                else deadPreviews.current.delete(key);
+              }}
+            />
+          );
+        })}
+        {panelHere && task && !creating && showPreview && previewLists[previewKey] && (
           <div className="rp-pane" role="tabpanel">
             <PreviewList
+              key={previewKey}
               task={task}
-              events={events[task.id]}
               current={preview?.url ?? null}
-              onOpen={(l) => setPreviewFor(task.id, l)}
-              onBack={preview ? () => setPreviewList(task.id, false) : null}
+              onOpen={(l) => setPreviewFor(task.id, l, previewTab)}
+              onBack={preview ? () => setPreviewList(previewKey, false) : null}
             />
           </div>
         )}
@@ -7399,13 +7471,15 @@ export function App() {
             taskTitle={(id) => tasks.find((t) => t.id === id)?.title}
           />
         )}
-        {Object.entries(shells).map(([id, spec]) => (
-          <TerminalPane key={id} spec={spec} docked hidden={!(panelHere && panelActive === "terminal" && task?.id === id)} onClose={() => closeShell(id)} />
-        ))}
-        {panelHere && task && !creating && panelVisible.filter((id) => !["preview", "browser", "terminal"].includes(id)).map((id) => (
+        {Object.entries(shells).map(([key, spec]) => {
+          const { taskId: id, n } = splitKey(key);
+          const tab = instId("terminal", n);
+          return <TerminalPane key={key} spec={spec} docked hidden={!(panelHere && panelActive === tab && task?.id === id)} onClose={() => closeShell(id, tab)} />;
+        })}
+        {panelHere && task && !creating && panelVisible.filter((id) => !["preview", "browser", "terminal"].includes(toolOf(id))).map((id) => (
           <div key={id} className="rp-pane" hidden={id !== panelActive} role="tabpanel">
-            {id === "changes" && <ChangesView taskId={task.id} onOpen={(f) => { openInFiles(task.id, f); openTool("files"); }} />}
-            {id === "files" && <FilesView taskId={task.id} folder={folderName(task.cwd)} />}
+            {toolOf(id) === "changes" && <ChangesView taskId={task.id} onOpen={(f) => { const tab = instanceOf(task.id, "files"); openInFiles(instKey(task.id, tab), f); openTool(tab); }} />}
+            {toolOf(id) === "files" && <FilesView taskId={task.id} store={instKey(task.id, id)} folder={folderName(task.cwd)} />}
           </div>
         ))}
       </RightPanel>

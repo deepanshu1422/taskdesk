@@ -45,3 +45,34 @@ export function previewAddress(url: string): string {
     return '';
   }
 }
+
+/** How many pages a Previews list shows at first, and how many more each "Show more" adds (the phone apps too). */
+export const PAGE_STEP = 8;
+
+/** What kind of page a row is: a task's own file (server/preview.ts), a share link of the server, or a web page. */
+export function previewKind(url: string): 'file' | 'share' | 'web' {
+  if (url.startsWith('/preview/') || url.startsWith('/') || url.startsWith('file://')) return 'file';
+  return url.startsWith('taskdesk://netshare/') ? 'share' : 'web';
+}
+
+/** The quiet second part of a row: the file's name, "Shared page", or host:port and path. */
+export function previewDetail(url: string): string {
+  const kind = previewKind(url);
+  if (kind === 'share') return 'Shared page';
+  if (kind === 'file') {
+    const m = /^\/preview\/[\w-]+\/(.*)$/.exec(url);
+    const rest = m ? m[1] : url.replace(/^file:\/\//, '');
+    const name = rest.split('/').filter(Boolean).pop() ?? '';
+    try {
+      return decodeURIComponent(name) || 'Files of this task';
+    } catch {
+      return name || 'Files of this task';
+    }
+  }
+  try {
+    const u = new URL(url);
+    return `${u.hostname}${u.port ? `:${u.port}` : ''}${u.pathname === '/' ? '' : u.pathname}`;
+  } catch {
+    return url;
+  }
+}
