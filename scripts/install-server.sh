@@ -734,8 +734,9 @@ if systemd_up; then
   fi
   systemctl enable taskdesk >/dev/null 2>&1
   # Restart only when what the service runs changed: server/, the web/ and kit/ files it imports
-  # (scripts/service-files.mjs), native/, its packages, the unit and drop-ins. A change to the web UI only needs the new build above: the open web UI reloads itself and working tasks keep running (like
-  # `pnpm watch` on a Mac). The stamp is written after a restart, so an install that failed before it restarts next time.
+  # (scripts/service-files.mjs), native/, its packages, the unit and drop-ins. A change to the web UI only needs the new
+  # build above: the open web UI reloads itself and working tasks keep running (like `pnpm watch` on a Mac). The stamp
+  # is written after a restart, so an install that failed before it restarts next time.
   # RESTART=1 restarts always, RESTART=0 never.
   STAMP="$ETC/running-server.sha256"
   SHARED="$(node "$APP/scripts/service-files.mjs" "$APP")"
