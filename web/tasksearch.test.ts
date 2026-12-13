@@ -25,15 +25,17 @@ test('every task the service finds in the archive shows, also for a word the lis
   assert.equal(showsInSearch({ ...slim, status: 'input' }, 'zebra', found), false);
 });
 
-test('a slow answer for an earlier search is dropped once a newer one is asked', async () => {
+test('a slow answer for an earlier search is dropped once a newer one is asked', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const answered = () => new Promise((r) => setImmediate(r));
   const got: string[] = [];
   let answerFirst = (_: string) => {};
-  const dropFirst = askArchive(() => new Promise<string>((r) => (answerFirst = r)), (p) => got.push(p), 0);
-  await new Promise((r) => setTimeout(r, 5));
+  const dropFirst = askArchive(() => new Promise<string>((r) => (answerFirst = r)), (p) => got.push(p));
+  t.mock.timers.tick(250);
   dropFirst();
-  askArchive(() => Promise.resolve('zebra'), (p) => got.push(p), 0);
-  await new Promise((r) => setTimeout(r, 5));
+  askArchive(() => Promise.resolve('zebra'), (p) => got.push(p));
+  t.mock.timers.tick(250);
   answerFirst('invoice');
-  await new Promise((r) => setTimeout(r, 5));
+  await answered();
   assert.deepEqual(got, ['zebra']);
 });
