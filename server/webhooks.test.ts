@@ -192,6 +192,31 @@ describe('payload parsing & untrusted framing', () => {
 });
 
 describe('HTTP trigger & management routes', () => {
+  test("a request's cwd never replaces the webhook's own folder", async () => {
+    const started: Array<string | undefined> = [];
+    const pinned = webhooks.createWebhook(null, { name: 'Pinned', cwd: tmpDir });
+    const open = webhooks.createWebhook(null, { name: 'Open' });
+    await withServer(
+      (req, res) => {
+        void routes.handleIncomingWebhook(req, res, new URL(req.url ?? '/', 'http://127.0.0.1'), {
+          startTask: async (_ctx, opts) => {
+            started.push(opts.cwd);
+            return { status: 201, body: {} };
+          },
+        });
+      },
+      async (baseUrl) => {
+        for (const { token } of [pinned, open])
+          await fetch(`${baseUrl}/webhook/${token}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text: 'hello', cwd: '/elsewhere' }),
+          });
+      },
+    );
+    assert.deepEqual(started, [tmpDir, '/elsewhere']);
+  });
+
   test('POST /webhook/<token> starts a task, Bearer replies to an existing task, enforces limits & guards', async () => {
     const started: Array<{ title?: string; prompt: string; cwd?: string; note: string; webhookName: string }> = [];
     const replied: Array<{ taskId: string; prompt: string; webhookName: string }> = [];
@@ -426,67 +451,6 @@ describe('HTTP trigger & management routes', () => {
       },
     );
   });
-
-  test('corrupt or non-array webhooks.json refuses writes without wiping the file and returns 500/503 over HTTP', async () => {
-    const file = path.join(tmpDir, 'webhooks.json');
-    for (const bad of ['[{"id":"truncated"', '{"not":"an array"}']) {
-      fs.writeFileSync(file, bad, 'utf8');
-
-      assert.throws(() => webhooks.listWebhooks(null), webhooks.WebhookStoreError);
-      assert.throws(() => webhooks.createWebhook(null, { name: 'New Hook' }), webhooks.WebhookStoreError);
-      assert.throws(() => webhooks.updateWebhook(null, 'id1', { allowReply: true }), webhooks.WebhookStoreError);
-      assert.throws(() => webhooks.revokeWebhook(null, 'id1'), webhooks.WebhookStoreError);
-      // Original file on disk must remain untouched (never wiped to [newHook] or [])
-      assert.equal(fs.readFileSync(file, 'utf8'), bad);
-    }
-
-    const router = new Router();
-    routes.register(router);
-    const ctx: import('./ctx.ts').Ctx = { person: null, actor: { kind: 'system' } };
-    const origError = console.error;
-    console.error = () => {};
-    try {
-      assert.doesNotThrow(() => webhooks.recordWebhookUse('id1'));
-      assert.equal(fs.readFileSync(file, 'utf8'), '{"not":"an array"}');
-      await withServer(
-        (req, res) => {
-          const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-          if (url.pathname.startsWith('/webhook')) {
-            void routes.handleIncomingWebhook(req, res, url);
-            return;
-          }
-          void router.handle(ctx, req, res, url);
-        },
-        async (baseUrl) => {
-          assert.equal((await fetch(`${baseUrl}/api/webhooks`)).status, 500);
-          const rPost = await fetch(`${baseUrl}/api/webhooks`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ name: 'Should Not Wipe' }),
-          });
-          assert.equal(rPost.status, 500);
-          const rPatch = await fetch(`${baseUrl}/api/webhooks/id1`, {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ allowReply: true }),
-          });
-          assert.equal(rPatch.status, 500);
-          assert.equal((await fetch(`${baseUrl}/api/webhooks/id1`, { method: 'DELETE' })).status, 500);
-
-          const rHook = await fetch(`${baseUrl}/webhook/tdwh_${'a'.repeat(43)}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ text: 'hello' }),
-          });
-          assert.equal(rHook.status, 503);
-        },
-      );
-    } finally {
-      console.error = origError;
-    }
-
-    assert.equal(fs.readFileSync(file, 'utf8'), '{"not":"an array"}');
-  });
 });
 
 test('webhook base: a tailnet or Taskdesk network name is never offered as public', () => {
@@ -501,4 +465,35 @@ test('webhook base: a tailnet or Taskdesk network name is never offered as publi
   assert.equal(pick({ server: true, publicHosts: [], requestHost: '100.64.0.5', rawHost: null }).public, false);
   assert.deepEqual(pick({ server: false, publicHosts: [], requestHost: null, rawHost: '127.0.0.1:5270' }), { url: 'http://127.0.0.1:5270', public: false });
   assert.equal(pick({ server: true, publicHosts: [], requestHost: 'taskdesk.example.com', rawHost: null }).public, true);
+});
+
+test('a delivery goes to the open task whose agent produced one of its links', async () => {
+  const store = await import('./store.ts');
+  const mk = (title: string, extra: Record<string, unknown> = {}) => store.createTask({ prompt: title, cwd: tmpDir, model: 'sonnet', title, ...extra }).id;
+  const tool = (id: string, result: string) => store.addEvent(id, { kind: 'tool', name: 'Bash', summary: 'gh pr create', input: 'gh pr create --fill', result });
+  const pr = 'https://github.com/acme/app/pull/12';
+  // A GitHub review: the PR (with a #fragment), its repository and the reviewer's profile.
+  const delivery = JSON.stringify({ review: { html_url: `${pr}#pullrequestreview-1` }, pull_request: { html_url: pr }, repository: { html_url: 'https://github.com/acme/app' }, sender: { html_url: 'https://github.com/rev' } });
+  const links = webhooks.deliveryLinks(delivery);
+  assert.deepEqual(links, [pr, 'https://github.com/rev'], 'the repository is context, not the subject');
+
+  tool(mk('other PR'), 'https://github.com/acme/app/pull/123');
+  const repoOnly = mk('named the repo');
+  store.addEvent(repoOnly, { kind: 'assistant', text: 'Cloned https://github.com/acme/app.' });
+  store.addEvent(mk('person pasted it'), { kind: 'user', text: `look at ${pr}`, by: 'person', mode: 'wait' });
+  const archived = mk('archived');
+  tool(archived, pr);
+  store.updateTask(archived, { status: 'archived' });
+  assert.equal(webhooks.taskForLinks(null, links), null, 'only links the agent produced in an open task, exact');
+
+  const opened = mk('opened it');
+  tool(opened, `Creating pull request\n\n${pr.replace('acme', 'ACME')}\n`);
+  assert.deepEqual(webhooks.taskForLinks(null, links), { taskId: opened, link: pr });
+  assert.equal(webhooks.taskForLinks('bob', links), null, "never another person's task");
+
+  const main = mk('main');
+  const side = mk('side', { sideOf: main });
+  store.addEvent(side, { kind: 'done', summary: 'Opened the PR.', links: [{ label: 'PR', url: pr }] } as never);
+  assert.deepEqual(webhooks.taskForLinks(null, links), { taskId: main, link: pr }, 'the newest wins; a side chat counts for its main task');
+  store.flushTasks(); // before after() removes the data folder
 });

@@ -59,6 +59,8 @@ import { cuaPermissions } from './macperms.ts';
 import { computerUseOn } from '../web/features.ts';
 import { claudeRun, reasoningOf } from '../web/modeloptions.ts';
 import { CLOSE_WAIT_MS, clearClosing, closingNote, closingNow, continueNote, markClosing, parseWips, touchedOf, wipAllScript, wipLines, type WipAt } from './closing.ts';
+import type { CardQRef } from './store.ts';
+import { fillFromChat } from './cardqaflow.ts';
 import { BROWSER_DIR, browserExpected, browserFor, browserReady, macOnline, onHandBack, profileFor, sensitiveAfterTurn, setCallingTask, taskTab } from './browser.ts';
 import { checkWatches, COMMAND_TIMEOUT_MS, WATCH_POLL_MS, type WatchDeps } from './cardwatch.ts';
 import { MCP_TOKEN_HEADER, issuedMcpToken, mcpTokenFor, openTurnMcpToken, personHome, restoreMcpToken } from './authz.ts';
@@ -115,8 +117,7 @@ import {
 import { uploadMayGo } from './routes/media.ts';
 import { STOPPED, cancelVoice, joinVoice, retriedForAgent, retryVoice, taskVoiceFiles, voiceForAgent, voiceGate, voiceMeta, type VoiceRef } from './voice.ts';
 import { approvedNote, checkApprovals, POLL_MS, type ApprovalDeps } from './approval.ts';
-import { claudeInstalled, resolveClaude } from './claudebin.ts';
-import { claudePreflight, engineMissing } from './enginemissing.ts';
+import { resolveClaude } from './claudebin.ts';
 import { heavyHooks, heavyInput, heavyOn, heavyPoll } from './heavy.ts';
 
 /** Claude Code for the sessions: the one shared resolver (claudebin.ts), else the name on the PATH. */
@@ -1182,7 +1183,7 @@ const personName = (id: string) => getPerson(id)?.name ?? id;
  *  the agent reads it when its transcript is ready. Every message waits for the voice messages sent before it.
  *  `opts.hold`: the chat shows the message at once, the agent reads it after `hold` (a new task's folder or place
  *  choice); every later message waits for it too. The chat's order is always the order things were sent. */
-export async function send(taskId: string, text: string, mode: Mode, by: UserBy = 'person', askId?: string, opts: { person?: string | null; explain?: string; verbatim?: boolean; voice?: VoiceRef; hold?: Promise<unknown>; /** a person's act hands the task new work (a merge): the event moves on like their message */ handover?: boolean } = {}) {
+export async function send(taskId: string, text: string, mode: Mode, by: UserBy = 'person', askId?: string, opts: { person?: string | null; explain?: string; verbatim?: boolean; voice?: VoiceRef; hold?: Promise<unknown>; /** a person's act hands the task new work (a merge): the event moves on like their message */ handover?: boolean; /** a question on a card (cardqa.ts): the card shows it with its answer */ cardQ?: CardQRef } = {}) {
   await untilRewound(taskId);
   let task = getTask(taskId);
   if (!task) return;
@@ -1198,7 +1199,7 @@ export async function send(taskId: string, text: string, mode: Mode, by: UserBy 
     // Shown now, read by the agent after the transcript (and the voice messages before it).
     const from = by === 'person' && isMultiplayer() ? (opts.person ?? currentPerson()) : null;
     const typed = text;
-    const ev = addEvent(taskId, { kind: 'user', text, by, mode, ...(from ? { person: from } : {}), ...(opts.voice ? { voice: voiceMeta(opts.voice) } : {}), ...(opts.explain !== undefined ? { explain: true } : {}) });
+    const ev = addEvent(taskId, { kind: 'user', text, by, mode, ...(from ? { person: from } : {}), ...(opts.voice ? { voice: voiceMeta(opts.voice) } : {}), ...(opts.explain !== undefined ? { explain: true } : {}), ...(opts.cardQ ? { cardQ: opts.cardQ } : {}) });
     const was = { status: task.status, pending: task.pending };
     if (opts.voice && mode === 'continue' && !running.has(taskId) && task.status !== 'archived') updateTask(taskId, { status: 'working', pending: null });
     await gate.before;
@@ -1229,7 +1230,7 @@ export async function send(taskId: string, text: string, mode: Mode, by: UserBy 
     return deliver(task, ev, text, forAgent, mode, by, askId, from, opts);
   }
   const from = by === 'person' && isMultiplayer() ? (opts.person ?? currentPerson()) : null;
-  const ev = addEvent(taskId, { kind: 'user', text, by, mode, ...(from ? { person: from } : {}), ...(opts.explain !== undefined ? { explain: true } : {}), ...(opts.handover ? { handover: true } : {}) });
+  const ev = addEvent(taskId, { kind: 'user', text, by, mode, ...(from ? { person: from } : {}), ...(opts.explain !== undefined ? { explain: true } : {}), ...(opts.cardQ ? { cardQ: opts.cardQ } : {}), ...(opts.handover ? { handover: true } : {}) });
   if (opts.handover) updateTask(taskId, { autoTurns: 0 });
   return deliver(task, ev, text, text, mode, by, askId, from, opts);
 }
@@ -1706,14 +1707,22 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   });
 }
 
-/** Runs a turn (`go`) and what follows it: errors into the outcome, the session's last entry, afterTurn. Also the
- *  second half of a turn a restart interrupted (reattach). */
-/** The error a turn ends with: an engine that is not installed in the person's words (enginemissing.ts), else the
- *  error with the run-as wrapper's refusal. */
+/** The SDKs' words for an engine that is missing or too old, as one plain sentence. "is not installed" / "is too old"
+ *  keep these out of bug report offers (`notABug`), and none is retried. */
+const ENGINE_MISSING: [RegExp, string][] = [
+  [/^Claude Code native binary not found\b/, 'Claude Code is not installed here, so the agent cannot start. Install it (curl -fsSL https://claude.ai/install.sh | bash), then press Resume.'],
+  [/^Unable to locate Codex CLI binaries\b/, 'The Codex CLI is not installed here, so the agent cannot start. Pick another model for this task or install Taskdesk again, then press Resume.'],
+  [/^This Claude Code is too old to read MCP servers over stdin\b/, 'Claude Code is too old, Taskdesk needs 2.1.326 or newer. Update it (claude update, or: curl -fsSL https://claude.ai/install.sh | bash), then press Resume.'],
+];
+
+/** The error a turn ends with: a missing engine in plain words, else the error with the run-as wrapper's refusal. */
 export function turnErrorText(error: string, refusal: string | null, stderrTail?: string | null): string {
-  return engineMissing(error) ?? withStderrTail(withRefusal(error, refusal), stderrTail);
+  const missing = ENGINE_MISSING.find(([re]) => re.test(error.trim()));
+  return missing ? missing[1] : withStderrTail(withRefusal(error, refusal), stderrTail);
 }
 
+/** Runs a turn (`go`) and what follows it: errors into the outcome, the session's last entry, afterTurn. Also the
+ *  second half of a turn a restart interrupted (reattach). */
 async function driveTurn(task: Task, run: Run, provider: Provider, go: () => Promise<void>) {
   run.engineKind = engineOf(provider);
   try {
@@ -1987,10 +1996,6 @@ function relayStart(run: Run, incog: boolean, attach?: RelaySnap): RelayStart | 
 /** Claude Code engine: the Claude account, or another Anthropic-compatible API (OpenRouter, Ollama, LM Studio, …). */
 async function runClaude(task: Task, run: Run, provider: Provider, message: string, evIds: string[] = [], attach?: RelaySnap) {
   const owner = isMultiplayer() ? taskOwner(task) : null;
-  // No Claude Code where this service starts the session: say so before anything starts (enginemissing.ts).
-  const startPlace = placeOf(task);
-  const missing = claudePreflight({ startsHere: !attach && !owner && !isRemote(startPlace) && !isMacPlace(startPlace), installed: claudeInstalled(), forced: process.env.TASKDESK_CLAUDE });
-  if (missing) throw new Error(missing);
   // Incognito (incognito.ts): the session runs in the task's box, with nothing of Taskdesk or the person.
   const incog = !!task.incognito;
   // Server mode: the account is picked once per session (the active one); a switch later does not move this session.
@@ -3690,6 +3695,8 @@ async function afterTurn(taskId: string, run: Run) {
       patchEvent(taskId, run.compact.row, { summary: text });
     }
   }
+  // A question on a card the agent answered in the chat instead of with card_answer: that text goes into the card.
+  if (!run.outcome.error) fillFromChat(taskId);
   await settleTurn(taskId, run);
   // A fresh run that ended (quiet, with a card, done, an error): the task's next turn is its own session again.
   const fr = getTask(taskId)?.freshRun;

@@ -307,6 +307,10 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     /// A passkey OK on a page of another site (ask_user `approval`, server/approval.ts): opens in a Safari sheet.
     var approval: ApprovalInfo?
     var media: [String]?
+    /// Questions on an ask card's options or a done card's next steps, and the agent's answers (server/cardqa.ts).
+    var qa: [CardQuestion]?
+    /// A person's question on a card (server/cardqa.ts): the card shows it with its answer, so the chat leaves the bubble out.
+    var cardQ: CardQRef?
     var answered: Bool?
     /// The orchestrator answered it in the person's place, not the person: "Answered by Taskdesk".
     var byOrchestrator: Bool?
@@ -419,6 +423,8 @@ struct MeshDevice: Decodable, Identifiable, Hashable {
     var ip: String?
     var online: Bool
     var lastSeen: String?
+    /// The place id when the server found this device to be the person's computer running tasks (shown once, as that place; DeviceGroups.swift).
+    var place: String?
 }
 /// POST /api/mesh/shares: the share made for a port of the server (only its id is needed here).
 struct MeshShareMade: Decodable { var share: Share; struct Share: Decodable { var id: String } }

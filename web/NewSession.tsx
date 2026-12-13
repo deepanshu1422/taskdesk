@@ -1,7 +1,7 @@
 // Start a task like a new session in Claude Code desktop: a big composer in the middle, folder and model in its bar.
 import { modKey } from './keys.ts';
 import { RefChips, useAttachments } from './Attach.tsx';
-import { dropRef, goneRefs, insertRef, plainRefs, promptFirstLine } from './imagerefs.ts';
+import { cutLine, dropRef, goneRefs, insertRef, plainRefs, promptFirstLine } from './imagerefs.ts';
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type GitInfo, type SidebarProject, type Task, type VoiceMeta } from './api.ts';
 import { createModelFields, resolveSessionModel } from './defaultModel.ts';
@@ -10,9 +10,8 @@ import { ModelPicker, optionsOf } from './ModelPicker.tsx';
 import { triggerDetail, validTraits, type Traits } from './modeloptions.ts';
 import { stickyTraits } from './modelpicker.ts';
 import { I } from './icons.tsx';
-import { DictationState, useDictation, useVoice, VoiceBar, VoiceError, VoiceLive, VoiceMic, isVoiceKey } from './Voice.tsx';
-import { around, dictate, insertAt, joinSaid, showBox, takeWorking } from './voicetext.ts';
-import { watchDictationEdits } from './dictlearn.ts';
+import { DictationState, useDictationBox, useVoice, VoiceBar, VoiceError, VoiceLive, VoiceMic, isVoiceKey } from './Voice.tsx';
+import { around, dictate, joinSaid, takeWorking } from './voicetext.ts';
 import type { Recording } from './voice.ts';
 import { folderName, tildify } from './md.tsx';
 import { PlacePicker, placeName, usePlaces } from './Places.tsx';
@@ -296,35 +295,10 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
   const voice = useVoice((rec) => {
     if (rec) dictate('new', rec, around(textRef.current, document.activeElement === textRef.current));
   });
-  const dictation = useDictation('new');
+  const dictation = useDictationBox('new', textRef, setPrompt);
   const liveText = [dictation.preview, voice.live].map((s) => s.trim()).filter(Boolean).join(' ');
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
-  useEffect(() => {
-    let stopLearn: (() => void) | null = null;
-    const off = showBox('new', (said) => {
-      const el = textRef.current;
-      const trimmed = said.trim();
-      setPrompt((cur) => {
-        const r = insertAt(cur, el && document.activeElement === el ? el.selectionStart : cur.length, said);
-        const spanStart = r.caret - trimmed.length;
-        requestAnimationFrame(() => {
-          const box = textRef.current;
-          if (!box) return;
-          if (document.activeElement === box) box.setSelectionRange(r.caret, r.caret);
-          if (trimmed && spanStart >= 0 && box.value.slice(spanStart, r.caret) === trimmed) {
-            stopLearn?.();
-            stopLearn = watchDictationEdits(box, spanStart, trimmed, (words) => void api.speechLearn(words).catch(() => {}));
-          }
-        });
-        return r.text;
-      });
-    });
-    return () => {
-      stopLearn?.();
-      off();
-    };
-  }, []);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const v = voiceRef.current;
@@ -380,7 +354,7 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
     const firstLine = promptFirstLine(text);
     const task: Task = {
       id,
-      title: (firstLine.length > 80 ? `${firstLine.slice(0, 77)}…` : firstLine) || tr('New task'),
+      title: cutLine(firstLine, 80) || tr('New task'),
       prompt: text,
       cwd: incognito || cwd === AUTO_FOLDER ? '~' : cwd,
       model: useModel?.model ?? '',
@@ -401,7 +375,7 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
     const modelFields = createModelFields(picked, defaultModel, incognito, incognitoOk);
     const pickedTraits = shownModel && !isAutoPick(shownModel) ? validTraits(optionsOf(models, providers, shownModel), traits ?? stickyTraits(shownModel)) : {};
     if (Object.keys(pickedTraits).length) Object.assign(modelFields, { traits: pickedTraits });
-    const about = firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine;
+    const about = cutLine(firstLine, 120);
     const projectId = projects.find((p) => p.name === project)?.id;
     const body = incognito ? { cwd: '', ...modelFields, incognito: true, id } : { cwd, ...modelFields, place: placeId, id, ...(projectId ? { projectId } : {}), ...(cron ? { repeat: { cron, about }, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) };
     setRepeat(REPEAT_OFF);

@@ -3,10 +3,9 @@ import { ariaKeys } from "./keys.ts";
 import { withFace } from "./botface.ts";
 import { BotFace, parseFace } from "./BotFace.tsx";
 import { deferSend, keptKey, RefChips, useAttachments } from "./Attach.tsx";
-import { dropRef, goneRefs, imageRef, insertRef, parseFileLine, refParts } from "./imagerefs.ts";
-import { DictationState, useDictation, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceKey, isVoiceRetryKey } from "./Voice.tsx";
-import { around, dictate, insertAt, showBox, takeWorking, type Dictated } from "./voicetext.ts";
-import { watchDictationEdits } from "./dictlearn.ts";
+import { dropRef, goneRefs, imageRef, insertRef, refParts, splitAttachments } from "./imagerefs.ts";
+import { DictationState, useDictationBox, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceKey, isVoiceRetryKey } from "./Voice.tsx";
+import { around, dictate, takeWorking, type Dictated } from "./voicetext.ts";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { newMarkIndex, readSeen, saveSeen, seenNow } from "./newmark.ts";
@@ -27,8 +26,8 @@ import {
 } from "./api.ts";
 import { remindAtOf } from "./when.ts";
 import { pickName, splitPicks, type PickedShown } from "./picker.ts";
-import { ArtifactCards, artifactsIn, isArtifact, PICKED_EVENT, type PickedDetail } from "./Artifact.tsx";
-import { SHOT_EVENT, type ShotDetail } from "./ShotToast.tsx";
+import { ArtifactCards, artifactsIn, isArtifact, PICK_NOTE_EVENT, PICKED_EVENT, type PickedDetail, type PickNoteDetail } from "./Artifact.tsx";
+import { SHOT_EVENT, type ShotDetail } from "./shot.ts";
 import { I } from "./icons.tsx";
 import { Badge, Button, Chip, Dialog, IconButton, Kbd } from "./ui.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
@@ -279,21 +278,6 @@ export function mediaOf(ev: { media?: string[]; links: Link[] }): string[] {
 const FIRST_PAINT = 60;
 const mediaLoaded = () => window.dispatchEvent(new Event("taskdesk:media"));
 
-const ATTACHED = "Attached files (open them with the Read tool):";
-
-/** Splits the file list the composer appends ("Attached files ...") off a message; `refs`: image number → its file. */
-function splitAttachments(text: string) {
-  const i = text.indexOf(ATTACHED);
-  if (i < 0) return { body: text, files: [] as string[], refs: new Map<number, string>() };
-  const lines = text
-    .slice(i + ATTACHED.length)
-    .split("\n")
-    .map(parseFileLine)
-    .filter((l) => l.path);
-  const refs = new Map(lines.filter((l) => l.n).map((l) => [l.n!, l.path] as [number, string]));
-  return { body: text.slice(0, i).trim(), files: lines.map((l) => l.path), refs };
-}
-
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /** The body with each "[image #n]" of an attached image as a chip (its thumbnail and label; a click opens it). An image
@@ -542,7 +526,9 @@ function SharpImg({ src, alt, onOpen }: { src: string; alt: string; onOpen: (fro
 
 /** `tiles`: the person's own attachments, a row of small previews (like the composer's) instead of full-width ones.
  * `picked`: the message has elements from the preview; their screenshots (element-<n>.png) show whole, not cut. */
-export function MediaList({ paths, tiles, picked }: { paths: string[]; tiles?: boolean; picked?: boolean }) {
+/** `captions`: a caption per file instead of its name (a decision stack card's "Before" / "After"); with two or more
+ *  they stand side by side where there is room. */
+export function MediaList({ paths, tiles, picked, captions }: { paths: string[]; tiles?: boolean; picked?: boolean; captions?: string[] }) {
   const tr = useT();
   const [open, setOpen] = useState<number | null>(null);
   const [from, setFrom] = useState<DOMRect | null>(null);
@@ -573,11 +559,13 @@ export function MediaList({ paths, tiles, picked }: { paths: string[]; tiles?: b
         {open !== null && <Lightbox paths={paths} start={open} from={from} onClose={() => setOpen(null)} />}
       </div>
     );
+  const captioned = !!captions?.some((c) => c?.trim());
   return (
-    <div className="media">
+    <div className={captioned && paths.length > 1 ? "media compare" : "media"}>
       {paths.map((p, i) => {
         const src = mediaSrc(p);
         const name = p.split("/").slice(-2).join("/");
+        const caption = captions?.[i]?.trim();
         return (
           <figure key={p} className="media-item">
             {isVideo(p) ? (
@@ -598,7 +586,13 @@ export function MediaList({ paths, tiles, picked }: { paths: string[]; tiles?: b
                 }}
               />
             )}
-            <figcaption title={p}>{name}</figcaption>
+            {caption ? (
+              <figcaption className="media-caption" title={p}>
+                {caption}
+              </figcaption>
+            ) : (
+              <figcaption title={p}>{name}</figcaption>
+            )}
           </figure>
         );
       })}
@@ -739,8 +733,9 @@ export function PickBox({ on, n, keys, onToggle }: { on: boolean; n: number; key
   );
 }
 
-/** "Explain" next to an option or a next step: the agent explains it in the chat, nothing is picked and the card
- *  keeps its buttons. ⌥1–9 on the newest card (App.tsx sends EXPLAIN with the index). */
+/** "?" next to an option or a next step: opens the field for a question on it (CardQA.tsx); the agent answers inside
+ *  the card, nothing is picked and the card keeps its buttons. ⌥1–9 on the newest card (App.tsx sends EXPLAIN with
+ *  the index). */
 export const EXPLAIN = "taskdesk:explain";
 export function useExplainKey(keys: boolean, onExplain: (i: number) => void) {
   useEffect(() => {
@@ -753,28 +748,12 @@ export function useExplainKey(keys: boolean, onExplain: (i: number) => void) {
 
 export function ExplainBtn({ n, keys, what, asked, onExplain }: { n: number; keys: boolean; what: "option" | "next step"; asked: boolean; onExplain: () => void }) {
   const tr = useT();
-  const tip = asked
-    ? tr("Asked. The answer shows above this card")
-    : `${what === "option" ? tr("Explain this option before you decide. Nothing is picked") : tr("Explain this next step before you decide. Nothing is picked")}${keys && n <= 9 ? ` · ⌥${n}` : ""}`;
+  const tip = `${asked ? tr("Ask again. The answers show under it") : what === "option" ? tr("Ask about this option before you decide. Nothing is picked") : tr("Ask about this next step before you decide. Nothing is picked")}${keys && n <= 9 ? ` · ⌥${n}` : ""}`;
   return (
-    <IconButton className={`opt-explain${asked ? " asked" : ""}`} onClick={onExplain} tip={tip} label={what === "option" ? tr("Explain this option") : tr("Explain this next step")}>
+    <IconButton className={`opt-explain${asked ? " asked" : ""}`} onClick={onExplain} tip={tip} label={what === "option" ? tr("Ask about this option") : tr("Ask about this next step")}>
       <I.question />
     </IconButton>
   );
-}
-
-/** Which options of a card were sent to the agent to explain (this view only): their button shows it. */
-export function useExplained(onExplain: ((i: number) => void) | undefined) {
-  const [asked, setAsked] = useState<number[]>([]);
-  const explain = useCallback(
-    (i: number) => {
-      if (!onExplain) return;
-      setAsked((a) => (a.includes(i) ? a : [...a, i]));
-      onExplain(i);
-    },
-    [onExplain],
-  );
-  return { asked, explain };
 }
 
 export function PicksBar({ count, keys, onSend, onClear, what }: { count: number; keys: boolean; onSend: () => void; onClear: () => void; what: string }) {
@@ -1596,8 +1575,8 @@ export function Chat(props: {
   onNextMany: (indices: number[], note?: string) => void;
   /** An option of a question card picked in the dock (with the reply box's text as a note). */
   onPick?: (reply: string, askId: string, note: string) => void;
-  /** "Explain" under an option or a next step (App.tsx: api.explain). */
-  onExplain: (cardId: string, index: number) => void;
+  /** A question on an option or a next step (App.tsx: api.explain); empty text: "Explain this option". */
+  onExplain: (cardId: string, index: number, text?: string) => void;
   onTodo: (index: number, done: boolean) => void;
   /** Remind me on a card: hide the task until `until` (null: remove the reminder); `from`: the agent's own remind button. */
   onRemind: (until: number | null, from?: RemindFrom) => void;
@@ -1605,6 +1584,7 @@ export function Chat(props: {
   onShell: () => void;
   onOpenClaude: () => void;
   onTogglePanel: () => void;
+  onExport?: () => void;
   /** The tabbed side panel (RightPanel.tsx) is open: it and Details take turns in the right column. */
   sidePanelOpen?: boolean;
   onToggleSidePanel?: () => void;
@@ -2070,6 +2050,30 @@ export function Chat(props: {
     window.addEventListener(PICKED_EVENT, on);
     return () => window.removeEventListener(PICKED_EVENT, on);
   }, [task.id, addFiles, addPick]);
+  // A comment typed on an element already in the reply box (the preview's comment field): right after its image label,
+  // or with the element itself when it has no picture.
+  const itemsRef = useRef(files.items);
+  itemsRef.current = files.items;
+  const commentPick = files.commentPick;
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<PickNoteDetail>).detail;
+      if (d?.taskId !== task.id || !d.note.trim()) return;
+      const note = d.note.trim();
+      const n = itemsRef.current.filter((it) => it.preview).findIndex((it) => it.pick === d.pick) + 1;
+      if (n <= 0) return void commentPick(d.pick, note);
+      const label = imageRef(n);
+      setDraft((cur) => {
+        const at = cur.indexOf(label);
+        if (at < 0) return cur.trim() ? `${cur.trimEnd()}\n${label} ${note}\n` : `${label} ${note}\n`;
+        const end = at + label.length;
+        return `${cur.slice(0, end).replace(/ $/, "")} ${note}\n${cur.slice(end).replace(/^[ \n]/, "")}`;
+      });
+      onOpenComposer();
+    };
+    window.addEventListener(PICK_NOTE_EVENT, on);
+    return () => window.removeEventListener(PICK_NOTE_EVENT, on);
+  }, [task.id, commentPick, onOpenComposer]); // eslint-disable-line react-hooks/exhaustive-deps
   // A screenshot from the preview or the server browser ("Attach to chat"): an image chip like a pasted one.
   useEffect(() => {
     const on = (e: Event) => {
@@ -2130,36 +2134,8 @@ export function Chat(props: {
     if (rec) dictate(task.id, rec, around(el, document.activeElement === el));
   };
   const voice = useVoice(toBox);
-  const dictation = useDictation(task.id);
+  const dictation = useDictationBox(task.id, composerRef, setDraft);
   const liveText = [dictation.preview, voice.live].map((s) => s.trim()).filter(Boolean).join(" ");
-  // A text that is ready goes in where the cursor is (else at the end); with the box closed or another task open it
-  // goes into this task's saved draft (voicetext.ts).
-  useEffect(() => {
-    let stopLearn: (() => void) | null = null;
-    const off = showBox(task.id, (said) => {
-      const el = composerRef.current;
-      const trimmed = said.trim();
-      setDraft((cur) => {
-        const at = el && document.activeElement === el ? el.selectionStart : cur.length;
-        const r = insertAt(cur, at, said);
-        const spanStart = r.caret - trimmed.length;
-        requestAnimationFrame(() => {
-          const box = composerRef.current;
-          if (!box) return;
-          if (document.activeElement === box) box.setSelectionRange(r.caret, r.caret);
-          if (trimmed && spanStart >= 0 && box.value.slice(spanStart, r.caret) === trimmed) {
-            stopLearn?.();
-            stopLearn = watchDictationEdits(box, spanStart, trimmed, (words) => void api.speechLearn(words).catch(() => {}));
-          }
-        });
-        return r.text;
-      });
-    });
-    return () => {
-      stopLearn?.();
-      off();
-    };
-  }, [task.id]);
   const sendDictated = (take: Dictated) => {
     const typed = withQuote(draft.trim(), quote);
     // The reply box stays open for the next message (esc leaves it), unless the reply decided a waiting task (App's `decided` closes it).
@@ -2359,11 +2335,10 @@ export function Chat(props: {
     return () => window.removeEventListener(DOCK_KEY, h);
   }, [folded, unfold]);
   const onExplain = useCallback(
-    (cardId: string, index: number) => {
-      // Folds at once, before the service has the click: the chat shows it and then the answer.
-      setFold({ fold: cardId, opened: null });
+    (cardId: string, index: number, text?: string) => {
+      // The card stays open: the question and the answer show inside it (CardQA.tsx).
       stick.current = true;
-      props.onExplain(cardId, index);
+      props.onExplain(cardId, index, text);
     },
     [props.onExplain],
   );
@@ -2476,6 +2451,8 @@ export function Chat(props: {
   switch (ev.kind) {
     case "user":
       if (picks.has(ev.id) && !ev.queued && !ev.local) return null;
+      // A question on a card (server/cardqa.ts): the card shows it with its answer (CardQA.tsx).
+      if (ev.cardQ && !ev.queued) return null;
       if (props.setupSession && ev.by === "system" && ev.text.startsWith("Setup with ")) return null;
       if (ev.by === "system")
         return (
@@ -2862,6 +2839,7 @@ export function Chat(props: {
                   ]
                 : []),
               ...(props.onServerBrowser ? [{ icon: I.globe, label: tr("Server browser"), keys: "⇧B", run: props.onServerBrowser }] : []),
+              ...(props.onExport ? [{ icon: I.download, label: tr("Export as Markdown"), keys: "M", run: props.onExport }] : []),
               { icon: I.pencil, label: tr("Rename"), run: () => setRenaming(true), off: !canDo(task, "rename") },
             ]}
           />
