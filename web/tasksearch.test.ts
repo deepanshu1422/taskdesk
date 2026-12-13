@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { archivePage, slimTask } from '../server/tasklist.ts';
-import { matchesSearch, showsInSearch } from './tasksearch.ts';
+import { askArchive, matchesSearch, showsInSearch } from './tasksearch.ts';
 
 const task = (id: string, title: string, prompt: string, brief = '') => ({ id, title, prompt, brief, cwd: '/tmp/shop', status: 'archived' as const, updatedAt: 1, archivedAt: 1 });
 
@@ -23,4 +23,17 @@ test('every task the service finds in the archive shows, also for a word the lis
   // An answer for another search says nothing about this one, nor about a task that is no longer archived.
   assert.equal(showsInSearch(slim, 'payment', found), false);
   assert.equal(showsInSearch({ ...slim, status: 'input' }, 'zebra', found), false);
+});
+
+test('a slow answer for an earlier search is dropped once a newer one is asked', async () => {
+  const got: string[] = [];
+  let answerFirst = (_: string) => {};
+  const dropFirst = askArchive(() => new Promise<string>((r) => (answerFirst = r)), (p) => got.push(p), 0);
+  await new Promise((r) => setTimeout(r, 5));
+  dropFirst();
+  askArchive(() => Promise.resolve('zebra'), (p) => got.push(p), 0);
+  await new Promise((r) => setTimeout(r, 5));
+  answerFirst('invoice');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(got, ['zebra']);
 });

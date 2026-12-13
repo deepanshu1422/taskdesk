@@ -22,7 +22,7 @@ import { chatLoadError, openChatToLoad, reloadOnReconnect } from "./chatload.ts"
 import { reportError } from "./errors.ts";
 import { OPEN_FIND } from "./find.ts";
 import { hasPr, prQuery } from "./prs.ts";
-import { showsInSearch, type ArchiveFound } from "./tasksearch.ts";
+import { askArchive, showsInSearch, type ArchiveFound } from "./tasksearch.ts";
 import {
   AccountSwitch,
   TaskModel,
@@ -2509,18 +2509,13 @@ export function App() {
     const q = query.trim();
     if (!loaded || tab !== "archived" || !q) return;
     // Also with the whole archive paged in: the pages hold prompts and briefs cut.
-    const timer = setTimeout(
-      () =>
-        void api
-          .archive(null, q)
-          .then((page) => {
-            setTasks((live) => mergeSome(live, page.tasks));
-            setArchiveFound({ q, ids: new Set(page.tasks.map((t) => t.id)) });
-          })
-          .catch(() => {}),
-      250,
+    return askArchive(
+      () => api.archive(null, q),
+      (page) => {
+        setTasks((live) => mergeSome(live, page.tasks));
+        setArchiveFound({ q, ids: new Set(page.tasks.map((t) => t.id)) });
+      },
     );
-    return () => clearTimeout(timer);
   }, [loaded, tab, query]);
   // The open task in full (the list leaves out its session details: slash commands, connectors, subagents), and a
   // task the list does not have (a link to an archived one) loaded on its own. Once per task and page load.

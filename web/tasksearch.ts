@@ -19,3 +19,24 @@ export function matchesSearch(t: Searchable, q: string): boolean {
  */
 export const showsInSearch = (t: Searchable, q: string, found: ArchiveFound) =>
   matchesSearch(t, q) || (t.status === 'archived' && found.q === q.trim() && found.ids.has(t.id));
+
+/**
+ * Asks the service for one search after a short pause. The returned cleanup drops the timer, and an answer that comes
+ * after it: a slow answer for an earlier search must not take the place of a newer one.
+ */
+export function askArchive<P>(ask: () => Promise<P>, got: (page: P) => void, ms = 250): () => void {
+  let stale = false;
+  const timer = setTimeout(
+    () =>
+      void ask()
+        .then((page) => {
+          if (!stale) got(page);
+        })
+        .catch(() => {}),
+    ms,
+  );
+  return () => {
+    stale = true;
+    clearTimeout(timer);
+  };
+}
