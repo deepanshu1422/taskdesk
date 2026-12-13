@@ -89,7 +89,9 @@
         { "label": "Report a bug or share an idea", "on": ["web", "ios", "android"] },
         { "label": "Show all reported bugs", "on": ["web", "ios", "android"] }
       ] },
-      { "title": "Failures, last 7 days", "rows": [] },
+      { "title": "Failures, last 7 days", "rows": [
+        { "label": "Show all failures", "on": ["web", "ios", "android"] }
+      ] },
       { "title": "Advanced", "rows": [
         { "label": "Repair failures at once", "on": ["web", "ios", "android"] },
         { "label": "Send problems to the Taskdesk team", "on": ["web", "ios", "android"] },

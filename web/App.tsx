@@ -507,6 +507,8 @@ export function App() {
   const [bugRows, setBugRows] = useState<BugReportRow[] | null>(null);
   // Settings › Maintenance › Bug reports: the sent reports sit on their own view behind "Show all reported bugs".
   const [allBugs, setAllBugs] = useState(false);
+  // Settings › Maintenance › Failures: the failures of the last 7 days sit on their own view behind "Show all failures".
+  const [allFailures, setAllFailures] = useState(false);
   const [bugGithub, setBugGithub] = useState<{ repo: string; login: string | null } | null>(null);
   const [starOnSignIn, setStarOnSignIn] = useState(true);
   const [linkPicker, setLinkPicker] = useState(false);
@@ -1757,6 +1759,7 @@ export function App() {
   useEffect(() => {
     if (settings === "care" || settings === "reports" || bugOffers === null) loadBugReports();
     setAllBugs(false);
+    setAllFailures(false);
   }, [settings, loadBugReports]); // eslint-disable-line react-hooks/exhaustive-deps
   // Settings › Maintenance (docs/care.md): one status call, loaded while the section is open (every 30 s).
   const [care, setCare] = useState<CareStatus | null>(null);
@@ -6008,6 +6011,36 @@ export function App() {
         return <VoicePage flash={(t) => flash(t)} server={server} />;
       case "care": {
         // Settings › Maintenance (docs/care.md): one place for how Taskdesk keeps itself healthy.
+        if (allFailures && care)
+          return (
+            <>
+              <SetTitle title={tr("Failures, last 7 days")}>
+                <Button size="sm" onClick={() => setAllFailures(false)} tip={tr("Back to Care")}>
+                  {tr("Back")}
+                </Button>
+              </SetTitle>
+              <SetGroup title={care.summary.total ? tr("{open} open, {fixed} fixed", { open: care.summary.open, fixed: care.summary.fixed }) : undefined} tip={tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors")}>
+                {care.failures.length === 0 && <SetRow label={tr("None")} />}
+                {care.failures.map((f) => {
+                  const st = failureState(f);
+                  return (
+                    <SetRow key={f.id} label={`${kindLabel(f.kind)} · ${f.title}${f.count > 1 ? ` · ${f.count}×` : ""}`} tip={`${new Date(f.last).toLocaleString(uiLocale())}${f.cron ? ` · ${f.cron}` : ""}\n${f.text}${f.note ? `\n${tr("Found: {note}", { note: f.note })}` : ""}`}>
+                      {f.report?.url ? (
+                        <a className={badgeClass(st.tone === "muted" ? "neutral" : st.tone)} href={f.report.url} target="_blank" rel="noreferrer">
+                          {st.text}
+                        </a>
+                      ) : (
+                        <Badge tone={st.tone === "muted" ? "neutral" : st.tone}>{st.text}</Badge>
+                      )}
+                      <Button variant="ghost" size="sm" onClick={() => openCareTask(f.task)}>
+                        {tr("Open")}
+                      </Button>
+                    </SetRow>
+                  );
+                })}
+              </SetGroup>
+            </>
+          );
         if (allBugs)
           return (
             <>
@@ -6070,25 +6103,12 @@ export function App() {
               )}
             </SetGroup>
             {care && (
-              <SetGroup title={care.summary.total ? tr("Failures, last 7 days · {open} open, {fixed} fixed", { open: care.summary.open, fixed: care.summary.fixed }) : tr("Failures, last 7 days")} tip={tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors")}>
-                {care.failures.length === 0 && <SetRow label={tr("None")} />}
-                {care.failures.slice(0, 20).map((f) => {
-                  const st = failureState(f);
-                  return (
-                    <SetRow key={f.id} label={`${kindLabel(f.kind)} · ${f.title}${f.count > 1 ? ` · ${f.count}×` : ""}`} tip={`${new Date(f.last).toLocaleString(uiLocale())}${f.cron ? ` · ${f.cron}` : ""}\n${f.text}${f.note ? `\n${tr("Found: {note}", { note: f.note })}` : ""}`}>
-                      {f.report?.url ? (
-                        <a className={badgeClass(st.tone === "muted" ? "neutral" : st.tone)} href={f.report.url} target="_blank" rel="noreferrer">
-                          {st.text}
-                        </a>
-                      ) : (
-                        <Badge tone={st.tone === "muted" ? "neutral" : st.tone}>{st.text}</Badge>
-                      )}
-                      <Button variant="ghost" size="sm" onClick={() => openCareTask(f.task)}>
-                        {tr("Open")}
-                      </Button>
-                    </SetRow>
-                  );
-                })}
+              <SetGroup title={tr("Failures, last 7 days")} tip={tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors")}>
+                <SetRow label={tr("Show all failures")}>
+                  <Button size="sm" onClick={() => setAllFailures(true)}>
+                    {care.summary.total ? tr("{open} open, {fixed} fixed", { open: care.summary.open, fixed: care.summary.fixed }) : tr("None")} ›
+                  </Button>
+                </SetRow>
               </SetGroup>
             )}
             <SetAdvanced>

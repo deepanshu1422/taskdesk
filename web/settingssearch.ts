@@ -142,6 +142,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "care", label: "Show all reported bugs", group: "Bug reports", words: "your sent reports history status list" }, // i18n-ignore
   { section: "care", label: "Reported bugs", words: "your sent reports history status list" }, // i18n-ignore
   { section: "care", label: "Failures, last 7 days", words: "failed runs gates paused jobs stuck bots errors open fixed" }, // i18n-ignore
+  { section: "care", label: "Show all failures", group: "Failures, last 7 days", words: "failed runs gates paused jobs stuck bots errors open fixed list" }, // i18n-ignore
   { section: "care", label: "Repair failures at once", group: "Advanced", words: "repair fix failed run gate paused stuck bot" }, // i18n-ignore
   { section: "care", label: "Send problems to the Taskdesk team", group: "Advanced", words: "report problems in taskdesk report upstream github issue pull request pr bug automatic" }, // i18n-ignore
   { section: "care", label: "GitHub", group: "Advanced", words: "github sign in login star gh" }, // i18n-ignore

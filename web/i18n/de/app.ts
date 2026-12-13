@@ -460,6 +460,8 @@ export const DE_APP: Record<string, string> = {
   'Your sent bugs and ideas with their state': 'Deine gesendeten Fehler und Ideen mit ihrem Stand',
   'Failures, last 7 days · {open} open, {fixed} fixed': 'Fehler, letzte 7 Tage · {open} offen, {fixed} behoben',
   'Failures, last 7 days': 'Fehler, letzte 7 Tage',
+  'Show all failures': 'Alle Fehler zeigen',
+  '{open} open, {fixed} fixed': '{open} offen, {fixed} behoben',
   'Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors': 'Fehlgeschlagene geplante Läufe, Gates, die fehlschlugen oder zu langsam waren, von Taskdesk pausierte Jobs, hängende Bots und Fehler',
   'Found: {note}': 'Gefunden: {note}',
   'Connectors and their keys, memory, your rules and git from your paired computer. Logins are not copied: sign in here once.': 'Konnektoren und ihre Schlüssel, Gedächtnis, deine Regeln und Git von deinem gekoppelten Computer. Logins werden nicht kopiert: melde dich hier einmal an.',

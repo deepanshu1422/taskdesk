@@ -100,6 +100,7 @@ enum SettingsTree {
         static let report = "Report a bug or share an idea" // i18n-ignore
         static let showReports = "Show all reported bugs" // i18n-ignore
         static let failures = "Failures, last 7 days" // i18n-ignore
+        static let showFailures = "Show all failures" // i18n-ignore
         static let advanced = "Advanced" // i18n-ignore
         static let repair = "Repair failures at once" // i18n-ignore
         static let reportProblems = "Send problems to the Taskdesk team" // i18n-ignore
@@ -108,7 +109,7 @@ enum SettingsTree {
         static let groups = [
             Group(title: healthy, rows: [updates, nightly, lastNightly]),
             Group(title: bugReports, rows: [report, showReports]),
-            Group(title: failures, rows: []),
+            Group(title: failures, rows: [showFailures]),
             Group(title: advanced, rows: [repair, reportProblems, github, offerReport]),
         ]
     }

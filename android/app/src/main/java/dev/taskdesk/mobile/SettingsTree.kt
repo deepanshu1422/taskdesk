@@ -90,6 +90,7 @@ object SettingsTree {
         const val REPORT = "Report a bug or share an idea"
         const val SHOW_REPORTS = "Show all reported bugs"
         const val FAILURES = "Failures, last 7 days"
+        const val SHOW_FAILURES = "Show all failures"
         const val ADVANCED = "Advanced"
         const val REPAIR = "Repair failures at once"
         const val REPORT_PROBLEMS = "Send problems to the Taskdesk team"
@@ -98,7 +99,7 @@ object SettingsTree {
         val groups = listOf(
             Group(HEALTHY, listOf(UPDATES, NIGHTLY, LAST_NIGHTLY)),
             Group(BUG_REPORTS, listOf(REPORT, SHOW_REPORTS)),
-            Group(FAILURES, emptyList()),
+            Group(FAILURES, listOf(SHOW_FAILURES)),
             Group(ADVANCED, listOf(REPAIR, REPORT_PROBLEMS, GITHUB, OFFER_REPORT)),
         )
     }

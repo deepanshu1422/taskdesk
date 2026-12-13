@@ -108,6 +108,8 @@
  "Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors. Tap one to open its task.": "Fehlgeschlagene geplante Läufe, Gates, die fehlschlugen oder zu langsam waren, Jobs, die Taskdesk pausiert hat, hängende Bots und Fehler. Tippe auf einen, um seine Aufgabe zu öffnen.",
  "Failures get repaired at once.": "Fehler werden sofort repariert.",
  "Failures, last 7 days": "Fehler, letzte 7 Tage",
+ "Show all failures": "Alle Fehler zeigen",
+ "{open} open, {fixed} fixed": "{open} offen, {fixed} behoben",
  "Failures, last 7 days · {open} open, {fixed} fixed": "Fehler, letzte 7 Tage · {open} offen, {fixed} behoben",
  "Files": "Dateien",
  "Files up to 50 MB.": "Dateien bis 50 MB.",
