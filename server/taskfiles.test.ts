@@ -186,3 +186,10 @@ test('parseHits: git grep -z and grep -Z lines', async () => {
     more: false,
   });
 });
+
+test('the file list script keeps its exit codes and NUL-ended paths without GNU-only options', () => {
+  assert.equal(runScript(SCRIPTS.all, 'missing').code, 4);
+  const all = runScript(SCRIPTS.all, 'docs');
+  assert.equal(all.code, 0);
+  assert.match(all.out.toString(), /a\.md\0/);
+});

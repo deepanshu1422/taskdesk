@@ -88,21 +88,26 @@ export function parseStatus(out: string): FileChange[] {
 export const MARK = '\x1etaskdesk-files\x1e';
 
 // $1 = root, $2 = relative path. Prints nothing and exits 3 when the real path leaves the root, 4 when it is missing.
-const RESOLVE = `root=$(realpath -e -- "$1") || exit 4
-p=$(realpath -e -- "$1/$2") || exit 4
+// all and grep also run on a Mac: no GNU-only options (realpath -e, head -z, find -printf, grep -Z).
+const RESOLVE = `root=$(realpath -- "$1") || exit 4
+p=$(realpath -- "$1/$2") || exit 4
+[ -e "$p" ] || exit 4
 case "$p" in "$root"|"$root"/*) ;; *) exit 3 ;; esac
 printf '%s\n' '${MARK}'`;
+
+// Swaps NUL and newline, so head -n can count NUL-ended names (BSD head has no -z).
+const SWAP = `LC_ALL=C tr '\\0\\n' '\\n\\0'`;
 
 // The folder's whole file list (the Files tab's filter and list view): git's own list when it is a repository (no
 // ignored files), else find without .git and node_modules. At most MAX_ALL paths.
 const ALL = `cd -- "$p" || exit 4
 if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false ls-files -z -co --exclude-standard 2>/dev/null
-else find . -mindepth 1 \\( -name .git -o -name node_modules \\) -prune -o -type f -printf '%P\\0' 2>/dev/null; fi | head -z -n ${MAX_ALL + 1}`;
+else find . -mindepth 1 \\( -name .git -o -name node_modules \\) -prune -o -type f -print0 2>/dev/null; fi | ${SWAP} | head -n ${MAX_ALL + 1} | ${SWAP}`;
 // Text search in the folder's files ($3, fixed text, any case): git grep in a repository (tracked and untracked, not
 // ignored), else grep. Each hit: path NUL line NUL text (grep: path NUL line:text), at most MAX_HITS, lines cut.
 const GREP = `cd -- "$p" || exit 4
 if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false -c grep.fallbackToNoIndex=false grep -z -I -n -i -F --untracked --no-color -e "$3" -- . 2>/dev/null
-else grep -rIniF -Z --exclude-dir=.git --exclude-dir=node_modules -e "$3" . 2>/dev/null; fi | head -n ${MAX_HITS} | cut -c1-600`;
+else grep -rIniF --null --exclude-dir=.git --exclude-dir=node_modules -e "$3" . 2>/dev/null; fi | head -n ${MAX_HITS} | cut -c1-600`;
 
 export const SCRIPTS = {
   all: `${RESOLVE}
@@ -337,14 +342,14 @@ export async function changesOf(person: RunAsPerson | undefined, cwd: string): P
   return { repo: true, files, diff: d.out.subarray(0, MAX_DIFF).toString('utf8'), cut };
 }
 
-/** NUL-separated paths (git ls-files -z, find -printf %P\0) to a sorted list, at most MAX_ALL. */
+/** NUL-separated paths (git ls-files -z, find -print0) to a sorted list, at most MAX_ALL. */
 export function parseAll(out: string): AllFiles {
   const paths = out.split('\0').map((p) => p.replace(/^\.\//, '')).filter(Boolean);
   const more = paths.length > MAX_ALL;
   return { paths: [...new Set(paths.slice(0, MAX_ALL))].sort((a, b) => a.localeCompare(b)), more };
 }
 
-/** git grep -z (path NUL line NUL text) or grep -Z (path NUL line:text) output to hits. */
+/** git grep -z (path NUL line NUL text) or grep --null (path NUL line:text) output to hits. */
 export function parseHits(out: string): Hits {
   const hits: Hit[] = [];
   const lines = out.split('\n').filter(Boolean);
