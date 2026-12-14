@@ -3,6 +3,8 @@
 // the service restarts: Node keeps a module as it first read it.
 //
 //   node scripts/service-files.mjs [checkout]   # prints them, one path per line, relative to the checkout
+//
+// The scripts read it through td_service_files in scripts/update-channel.sh: when it fails or prints nothing, they restart.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,8 +12,14 @@ const root = path.resolve(process.argv[2] ?? '.');
 const TYPE_ONLY = /^[ \t]*(?:import|export)[ \t]+type\b[^;'"]*?\bfrom\s*['"][^'"]*['"]/gm;
 const RELATIVE = /(?:\bfrom|\bimport)\s*\(?\s*['"](\.\.?\/[^'"]+)['"]/g;
 
+const entry = path.join(root, 'server/index.ts');
+// No entry point: fail, so the scripts restart instead of trusting an empty list.
+if (!fs.existsSync(entry)) {
+  console.error(`service-files: no ${entry}`);
+  process.exit(1);
+}
 const seen = new Set();
-const todo = [path.join(root, 'server/index.ts')];
+const todo = [entry];
 while (todo.length) {
   const file = todo.pop();
   if (seen.has(file) || !fs.existsSync(file)) continue;

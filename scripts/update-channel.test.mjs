@@ -347,6 +347,7 @@ test('update-mac.sh: a change to a module the service loads from web/ counts as 
   write('server/index.ts', "import {\n  parseWhen,\n} from '../web/when.ts';\n")
   write('web/when.ts', 'export const parseWhen = 1;\n')
   write('web/App.tsx', 'a\n')
+  write('scripts/service-files.mjs', fs.readFileSync(path.join(SCRIPTS, 'service-files.mjs'), 'utf8'))
   commit()
   const home = tmp()
   const app = path.join(home, '.taskdesk/app')
@@ -367,4 +368,43 @@ test('update-mac.sh: a change to a module the service loads from web/ counts as 
   const r = updateMac(origin, home, { ...env, ARGS: '--auto' })
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /waits: it restarts the service/)
+})
+
+test('td_service_same: a web/ file the service imports counts as server code, a UI-only file does not, a failing list restarts', () => {
+  const dir = tmp()
+  git(dir, 'init', '-q', '-b', 'master')
+  const write = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), text)
+  }
+  const commit = () => {
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '-m', 'x')
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+  write('server/index.ts', "import type { T } from '../web/types.ts';\nimport { parseWhen } from '../web/when.ts';\n")
+  write('web/when.ts', "import { x } from './util.ts';\nexport const parseWhen = 1;\n")
+  write('web/util.ts', 'export const x = 1;\n')
+  write('web/types.ts', 'export type T = 1;\n')
+  write('web/App.tsx', 'a\n')
+  const old = commit() // a checkout from before service-files.mjs
+  fs.mkdirSync(path.join(dir, 'scripts'))
+  fs.copyFileSync(path.join(SCRIPTS, 'service-files.mjs'), path.join(dir, 'scripts/service-files.mjs'))
+  const base = commit()
+  write('web/when.ts', "import { x } from './util.ts';\nexport const parseWhen = 2;\n")
+  const when = commit()
+  write('web/util.ts', 'export const x = 2;\n')
+  const deep = commit()
+  write('web/App.tsx', 'b\n')
+  write('web/types.ts', 'export type T = 2;\n')
+  const ui = commit()
+
+  const same = (from, to, env) => sh(`g() { git -C "${dir}" "$@"; }; td_service_same g "${dir}" ${from} ${to} server package.json`, env).code
+  assert.equal(sh(`td_service_files "${dir}"; printf '%s\\n' "\${TD_SERVICE_FILES[@]}"`).out, 'web/util.ts\nweb/when.ts', 'no web/App.tsx, no type-only import')
+  assert.notEqual(same(base, when), 0, 'web/when.ts changed: restart')
+  assert.notEqual(same(when, deep), 0, 'a file web/when.ts imports changed: restart')
+  assert.equal(same(deep, ui), 0, 'a UI-only change (and a type-only import): no restart')
+  assert.notEqual(same(deep, ui, { NODE: '/bin/false' }), 0, 'node fails: restart')
+  git(dir, 'checkout', '-q', old)
+  assert.notEqual(same(old, old), 0, 'a checkout without service-files.mjs (the first update to it): restart')
 })
